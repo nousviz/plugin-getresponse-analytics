@@ -1,100 +1,238 @@
-# dashboards/overview.yaml — Overview tab for getresponse-analytics.
-#
-# Demonstrates one of every common panel type:
-#   - stat       — numeric KPI tile
-#   - bar_chart  — declarative bar chart
-#   - table      — read-only paginated table (no sort/filter/search)
-#   - custom     — plugin-shipped React widget (frontend.components)
-#
-# Reference: docs/04-dashboards-declarative.md
-
-title: Overview
+name: overview
+label: Overview
+description: GetResponse newsletter analytics — KPIs, trends, and most recent sends
 db_engine: postgres
-refresh_seconds: 60
+hide_period: true
+
+# ── Headline KPIs (stat strip) ───────────────────────────────────────────────
+# Stock declarative `stat` panels for v0.1.0. The richer
+# TrendCards-style strip with sparklines + deltas lands in v0.2.0.
 
 panels:
-
-  # ── KPI tiles ─────────────────────────────────────────────────────────────
-  # `stat` panels coerce values to numeric — never return TEXT here or you'll
-  # render "NaN". See appendix-gotchas.md G-14.
-
-  - id: total_items
+  - id: total_subscribers
     type: stat
-    label: Total items
-    query: SELECT count(*) AS value FROM getr_items
+    label: Total subscribers
+    query: |
+      SELECT COALESCE(SUM(subscribers_count), 0)::int AS value
+      FROM getresponse_campaigns
     fallback_empty: true
 
-  - id: active_items
+  - id: emails_sent_30d
     type: stat
-    label: Active
-    query: SELECT count(*) AS value FROM getr_items WHERE is_active = true
+    label: Emails sent (30d)
+    query: |
+      SELECT COALESCE(SUM(total_sent), 0)::int AS value
+      FROM getresponse_newsletters
+      WHERE sent_at >= now() - INTERVAL '30 days'
     fallback_empty: true
 
-  - id: avg_score
+  - id: avg_open_rate
     type: stat
-    label: Avg score
-    # Numeric only — `% suffix` would produce NaN. Move units to label.
-    query: SELECT ROUND(AVG(score), 1) AS value FROM getr_items WHERE score IS NOT NULL
+    label: Avg open rate (30d)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(unique_opens), 0)::numeric    AS opens,
+          NULLIF(COALESCE(SUM(total_delivered), SUM(total_sent)), 0)::numeric AS denom
+        FROM getresponse_newsletters
+        WHERE sent_at >= now() - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN denom IS NULL OR denom = 0 THEN NULL
+                  ELSE ROUND((opens / denom) * 100, 1) END AS value
+      FROM d
     fallback_empty: true
 
-  - id: last_sync_age
+  - id: avg_click_rate
     type: stat
-    label: Last sync (min ago)
-    live: true
-    refresh_seconds: 30
-    query: >
-      SELECT FLOOR(EXTRACT(EPOCH FROM (now() - MAX(completed_at))) / 60)::bigint AS value
-      FROM job_runs
-      WHERE job_id = 'sync:getresponse-analytics' AND status = 'success'
+    label: Avg click rate (30d)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(unique_clicks), 0)::numeric   AS clicks,
+          NULLIF(COALESCE(SUM(total_delivered), SUM(total_sent)), 0)::numeric AS denom
+        FROM getresponse_newsletters
+        WHERE sent_at >= now() - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN denom IS NULL OR denom = 0 THEN NULL
+                  ELSE ROUND((clicks / denom) * 100, 1) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: bounce_rate
+    type: stat
+    label: Bounce rate (30d)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(total_bounced), 0)::numeric AS bounces,
+          NULLIF(COALESCE(SUM(total_sent), 0), 0)::numeric AS denom
+        FROM getresponse_newsletters
+        WHERE sent_at >= now() - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN denom IS NULL OR denom = 0 THEN NULL
+                  ELSE ROUND((bounces / denom) * 100, 1) END AS value
+      FROM d
     fallback_empty: true
 
 
-  # ── Bar chart ─────────────────────────────────────────────────────────────
-  # x_label / y_label propagate to the chart legend on NousViz core v0.9.4.8+.
-  # On older cores, the legend reads literal "y". See appendix-gotchas.md G-16.
+# ── Trends + recent sends ────────────────────────────────────────────────────
 
-  - id: items_by_category
-    type: bar_chart
-    label: Items by category
-    query: >
-      SELECT
-        COALESCE(NULLIF(category, ''), '(uncategorized)') AS x,
-        count(*) AS y
-      FROM getr_items
-      GROUP BY COALESCE(NULLIF(category, ''), '(uncategorized)')
-      ORDER BY y DESC
-      LIMIT 10
-    x_key: x
-    y_key: y
-    x_label: Category
-    y_label: Items
-    fallback_empty: true
+widgets:
+  # Open Rate Trend — daily unique open rate, last 12 months.
+  - type: line_chart
+    position: { row: 1, col: 0, width: 2 }
+    config:
+      title: Open rate trend
+      custom_sql: |
+        SELECT to_char(sent_at::date, 'YYYY-MM-DD') AS day,
+               ROUND(
+                 (SUM(unique_opens)::numeric
+                  / NULLIF(SUM(COALESCE(total_delivered, total_sent)), 0)) * 100, 1
+               ) AS open_rate
+        FROM getresponse_newsletters
+        WHERE sent_at >= now() - INTERVAL '12 months'
+          AND total_sent > 0
+        GROUP BY sent_at::date
+        ORDER BY sent_at::date
+      x: day
+      y: [open_rate]
+      labels: ["Open rate %"]
+      fallback_empty: true
 
+  # Click Rate Trend.
+  - type: line_chart
+    position: { row: 1, col: 2, width: 2 }
+    config:
+      title: Click rate trend
+      custom_sql: |
+        SELECT to_char(sent_at::date, 'YYYY-MM-DD') AS day,
+               ROUND(
+                 (SUM(unique_clicks)::numeric
+                  / NULLIF(SUM(COALESCE(total_delivered, total_sent)), 0)) * 100, 1
+               ) AS click_rate
+        FROM getresponse_newsletters
+        WHERE sent_at >= now() - INTERVAL '12 months'
+          AND total_sent > 0
+        GROUP BY sent_at::date
+        ORDER BY sent_at::date
+      x: day
+      y: [click_rate]
+      labels: ["Click rate %"]
+      fallback_empty: true
 
-  # ── Table ─────────────────────────────────────────────────────────────────
-  # Declarative `table` is read-only — no sort, no filter, no search, no
-  # click-to-drill. Good for short fixed lists. For interactive tables,
-  # write a custom widget. See appendix-gotchas.md G-17.
+  # Daily emails sent.
+  - type: bar_chart
+    position: { row: 2, col: 0, width: 2 }
+    config:
+      title: Emails sent (daily)
+      custom_sql: |
+        SELECT to_char(sent_at::date, 'YYYY-MM-DD') AS day,
+               SUM(total_sent)::int AS sent
+        FROM getresponse_newsletters
+        WHERE sent_at >= now() - INTERVAL '12 months'
+        GROUP BY sent_at::date
+        ORDER BY sent_at::date
+      x: day
+      y: [sent]
+      labels: ["Emails sent"]
+      fallback_empty: true
 
-  - id: recent_items
-    type: table
-    label: Recent items (top 50)
-    query: >
-      SELECT
-        external_id,
-        name,
-        COALESCE(category, '—') AS category,
-        score,
-        CASE WHEN is_active THEN 'Yes' ELSE 'No' END AS active,
-        to_char(synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS synced
-      FROM getr_items
-      ORDER BY synced_at DESC
-      LIMIT 50
-    columns:
-      - { key: external_id, label: ID }
-      - { key: name,        label: Name }
-      - { key: category,    label: Category }
-      - { key: score,       label: Score, type: number }
-      - { key: active,      label: Active }
-      - { key: synced,      label: Synced (UTC) }
-    fallback_empty: true
+  # Subscriber growth — total across all campaigns, daily snapshot.
+  - type: line_chart
+    position: { row: 2, col: 2, width: 2 }
+    config:
+      title: Subscriber growth (all campaigns)
+      custom_sql: |
+        SELECT to_char(snapshot_date, 'YYYY-MM-DD') AS day,
+               SUM(total_count)::int AS subscribers
+        FROM getresponse_subscribers_history
+        GROUP BY snapshot_date
+        ORDER BY snapshot_date
+      x: day
+      y: [subscribers]
+      labels: ["Total subscribers"]
+      fallback_empty: true
+
+  # Unsubs & bounces overlaid.
+  - type: line_chart
+    position: { row: 3, col: 0, width: 2 }
+    config:
+      title: Unsubscribes & bounces (daily)
+      custom_sql: |
+        SELECT to_char(sent_at::date, 'YYYY-MM-DD') AS day,
+               COALESCE(SUM(unsubscribes), 0)::int AS unsubs,
+               COALESCE(SUM(total_bounced), 0)::int AS bounces
+        FROM getresponse_newsletters
+        WHERE sent_at >= now() - INTERVAL '12 months'
+        GROUP BY sent_at::date
+        ORDER BY sent_at::date
+      x: day
+      y: [unsubs, bounces]
+      labels: ["Unsubscribes", "Bounces"]
+      fallback_empty: true
+
+  # Engagement breakdown — bar chart substitute for the v0.2.0 donut.
+  - type: bar_chart
+    position: { row: 3, col: 2, width: 2 }
+    config:
+      title: Engagement breakdown (last 30d)
+      custom_sql: |
+        SELECT 'Unique opens' AS metric, COALESCE(SUM(unique_opens), 0)::int AS count
+          FROM getresponse_newsletters WHERE sent_at >= now() - INTERVAL '30 days'
+        UNION ALL
+        SELECT 'Unique clicks', COALESCE(SUM(unique_clicks), 0)::int
+          FROM getresponse_newsletters WHERE sent_at >= now() - INTERVAL '30 days'
+        UNION ALL
+        SELECT 'Bounces', COALESCE(SUM(total_bounced), 0)::int
+          FROM getresponse_newsletters WHERE sent_at >= now() - INTERVAL '30 days'
+        UNION ALL
+        SELECT 'Unsubscribes', COALESCE(SUM(unsubscribes), 0)::int
+          FROM getresponse_newsletters WHERE sent_at >= now() - INTERVAL '30 days'
+      x: metric
+      y: [count]
+      labels: ["Count"]
+      fallback_empty: true
+
+  # Last 10 newsletters table.
+  - type: table
+    position: { row: 4, col: 0, width: 4 }
+    config:
+      title: Recent newsletters (last 10)
+      custom_sql: |
+        SELECT
+          to_char(n.sent_at, 'YYYY-MM-DD')                         AS sent_on,
+          n.subject                                                AS subject,
+          c.name                                                   AS campaign,
+          COALESCE(n.total_sent, 0)                                AS sent,
+          COALESCE(n.unique_opens, 0)                              AS opens,
+          CASE WHEN COALESCE(n.total_delivered, n.total_sent, 0) > 0
+               THEN ROUND((n.unique_opens::numeric
+                           / NULLIF(COALESCE(n.total_delivered, n.total_sent), 0)) * 100, 1)
+               ELSE NULL END                                       AS open_rate,
+          COALESCE(n.unique_clicks, 0)                             AS clicks,
+          CASE WHEN COALESCE(n.total_delivered, n.total_sent, 0) > 0
+               THEN ROUND((n.unique_clicks::numeric
+                           / NULLIF(COALESCE(n.total_delivered, n.total_sent), 0)) * 100, 1)
+               ELSE NULL END                                       AS click_rate,
+          COALESCE(n.unsubscribes, 0)                              AS unsubs,
+          COALESCE(n.total_bounced, 0)                             AS bounced
+        FROM getresponse_newsletters n
+        LEFT JOIN getresponse_campaigns c ON c.campaign_id = n.campaign_id
+        WHERE n.sent_at IS NOT NULL
+        ORDER BY n.sent_at DESC
+        LIMIT 10
+      columns:
+        - { field: sent_on,    label: "Date"        }
+        - { field: subject,    label: "Subject"     }
+        - { field: campaign,   label: "Campaign"    }
+        - { field: sent,       label: "Sent"        }
+        - { field: opens,      label: "Opens"       }
+        - { field: open_rate,  label: "Open rate %" }
+        - { field: clicks,     label: "Clicks"      }
+        - { field: click_rate, label: "Click rate %"}
+        - { field: unsubs,     label: "Unsubs"      }
+        - { field: bounced,    label: "Bounced"     }
+      fallback_empty: true
