@@ -10,6 +10,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.3.0] — One consolidated Overview dashboard
+
+### Changed
+
+- **Single Overview dashboard** replaces the v0.2.0 Overview + Newsletters two-tab split. Sidebar now shows only Overview + Settings. The Newsletters tab is gone.
+- **Overview top-to-bottom layout**:
+  1. **8 TrendCards** (2 rows of 4): Total subscribers · Newsletters per month · Emails sent per month · Sent this week · Avg open rate · Avg click rate · Avg CTOR · Bounce rate. Each card has a sparkline + MoM delta.
+  2. **NewslettersTable** showing the **first 25 newsletters** (sortable, with inline progress bars on the Open rate + CTOR columns).
+  3. **6 charts** (3 rows of 2): Open rate trend · Click rate trend · Emails sent (daily) · Subscriber growth · Unsubscribes & bounces · Engagement breakdown.
+
+### Added
+
+- **"Total subscribers" TrendCard** — aggregate subscriber count across all GetResponse campaigns, sourced from the daily snapshots in `getresponse_subscribers_history`. Replaces the "Avg send size" card from v0.2.0.
+
+### Removed
+
+- **Newsletters dashboard** (`dashboards/newsletters.yaml`) — content folded into Overview.
+- **5 old stat tiles** at the top of Overview (Total subscribers / Emails sent 30d / Avg open rate / Avg click rate / Bounce rate) — TrendCards strip carries the same numbers with sparklines + deltas.
+- **"Recent newsletters (last 10)" table** at the bottom of Overview — superseded by the NewslettersTable above.
+
+### Why
+
+Operator feedback (after v0.2.0): "we just need one big overview for now." Two tabs split the headline KPIs from the trend charts; consolidating gives the full read in one scroll.
+
+### Notes
+
+- Full sortable archive of every newsletter (without `LIMIT 25`) is queued for v0.4.0 as a separate "Archive" tab when there are hundreds of sends to browse.
+- Per-newsletter drill-down drawer, recharts trend charts, donut, and campaign filter pills are still queued for v0.4.0+.
+
+---
+
 ## [0.2.0] — Newsletters page redesign (cards + progress bars)
 
 ### Added
