@@ -50,18 +50,58 @@ Reference: see `docs/08-sop-and-discipline.md` in the parent `nousviz-plugin-aut
 
 ---
 
-### v0.2.0 — avizo-jira-style design layer (planned, not yet ticketed)
+### v0.2.0 — Newsletters page redesign (TrendCards + NewslettersTable + drop bar chart)
 
-Possible follow-ups once v0.1.0 lands and the data shape is validated:
+**Ticket.** Three issues with v0.1.0's Newsletters page surfaced after first install:
 
-- Port `_metric_card.tsx` from `plugin-avizo-jira` → use for the 5 KPI strip (sparklines + deltas + arrow + auto-zoomed area chart, color-coded by direction).
-- Port `_trend_chart.tsx` (recharts BarChart with bars colored vs trailing-4-bucket average) → use for Open Rate Trend + Click Rate Trend so values pop instead of wiggling along a flat line.
-- Replace the engagement bar chart with a recharts `PieChart` (donut) for Unique Opens / Unique Clicks / Bounces / Unsubscribes.
-- Port `_ticket_drawer.tsx` → `_newsletter_drawer.tsx`. Click a row in the Recent / All Newsletters tables → side-panel slides in with full per-newsletter detail (rates, raw_data preview, link breakdown if GR exposes it).
-- Filter pills at top of Overview: "All Campaigns" + one pill per campaign. Click filters every chart + table on the page (GetResponseOverview becomes a single orchestrator widget owning filter state).
-- Settings dashboard styled like the screenshots (currently Settings tab is auto-generated from manifest).
+1. **"Sends per campaign (last 12 months)" bar chart is useless**: the operator only has one active campaign ("StatsDrone Newsletter"), so the chart renders as one giant blue rectangle filling the panel. Same problem will hit any user with a single-campaign account. The chart will eventually be useful when there are multiple campaigns to compare, but as-is it's noise.
+2. **Open rate / click rate are buried as raw percentages** in the All Newsletters table — no visual signal of "is this a good open rate or a bad one." Operator wants the open rate as an inline progress bar so they can scan the column and spot under/over-performers.
+3. **No headline summary on the Newsletters page itself** — operators land on the page and see only a 4-tile stat strip (Newsletters tracked / Oldest / Latest / Avg send size) with no engagement or trend signal. Operator referenced the avizo-jira VOLUME / FLOW card layout (8 cards in 3 sections, each with sparkline + delta) as the model.
 
-This layer adds `recharts` + `lucide-react` to widget deps (mirrors avizo-jira's package.json).
+**Plan.**
+1. **Drop** the per-campaign `bar_chart` panel from `dashboards/newsletters.yaml`. Bring it back when the operator has multiple campaigns; pointless noise as a single-bar render.
+2. **Port `TrendCards.tsx`** from `plugin-linkedin-employees` (v0.5.1) — same widget, no source changes needed. Drop into `widget/TrendCards.tsx`. Set up `widget/` scaffold (`package.json`, `build.sh`, `tsconfig.json`, `nousviz_widget_types.d.ts`).
+3. **Add 8 TrendCards** at the top of the Newsletters dashboard, in 3 sections (matching the avizo-jira VOLUME / FLOW pattern). Each card backed by a `(month, total)` time-series query → headline = latest month, sparkline = full history, delta = vs prior month:
+   - VOLUME: Newsletters per month · Emails sent per month · Sent this week
+   - ENGAGEMENT: Avg open rate · Avg click rate · Avg CTOR (clicks/opens)
+   - LOSSES: Bounce rate · Unsubscribe rate
+4. **Build `NewslettersTable.tsx`** — custom widget that replaces the stock `type: table` panel. Renders a sortable HTML table; columns where `display: progress_bar` is set in the dashboard YAML render the value as both a numeric label AND an inline progress bar (`<div>` with width = `value / max * 100%`). Open rate + CTOR get progress bars; everything else stays plain text/number. Sortable column headers; click a header to sort asc/desc. Click-to-drill drawer is held for v0.3.0 — for v0.2.0 row click is a no-op.
+5. **Rewrite `dashboards/newsletters.yaml`**: drop the bar chart, replace the 4 stat tiles with 8 TrendCards in 2 rows of 4 (or 3 sections of 3+3+2), and swap the table panel from `type: table` to `type: custom, component: NewslettersTable` with progress-bar columns flagged in the column config.
+6. **Manifest**: bump 0.1.0 → 0.2.0; add `frontend.components` for TrendCards + NewslettersTable; `trusted: false`, `needs_consent: true` (avoids the v0.4.2-era ResponseValidationError gotcha that hit linkedin-employees).
+7. **Build**: standard widget pipeline. Skip `recharts` / `lucide-react` for v0.2.0 — TrendCards already proven without them, and NewslettersTable can render bars as inline `<div>`s.
+
+**Test plan.**
+- [ ] `git ls-remote --tags origin` shows `v0.2.0`
+- [ ] `plugin.yaml` `version:` matches the tag
+- [ ] `widget/dist/TrendCards.js` and `widget/dist/NewslettersTable.js` are committed
+- [ ] `npm run typecheck` passes; `./build.sh` builds both bundles
+- [ ] Hygiene checks: 0 ReactCurrentDispatcher, ≥2 widget-runtime imports per file, 0 bare `from "react"`
+- [ ] `scripts/smoke-test.sh` passes
+- [ ] `scripts/preflight.sh` passes
+- [ ] After Update + Trust + hard-refresh on nousviz.online: Newsletters tab shows 8 cards at the top (no longer 4 plain stat tiles).
+- [ ] Each card has: label, latest-month value, MoM delta + arrow, auto-zoomed sparkline.
+- [ ] Bar chart "Sends per campaign" is gone.
+- [ ] All Newsletters table renders below the cards with all the same columns plus a new CTOR column. Open rate and CTOR cells each show a numeric label PLUS a small horizontal progress bar.
+- [ ] Clicking a column header sorts the table by that column ascending; clicking again sorts descending.
+- [ ] `/api/plugins/getresponse-analytics/health-check` returns `"version": "0.2.0"`.
+- [ ] No browser console errors.
+
+**CHANGELOG stub.** See `CHANGELOG.md` "[0.2.0]".
+
+---
+
+### v0.3.0+ — Future polish (not yet ticketed)
+
+Remaining avizo-jira-style design layer follow-ups:
+
+- Apply the same TrendCards + NewslettersTable treatment to the Overview dashboard (currently still on stock declarative panels).
+- Port `_trend_chart.tsx` (recharts) for Open Rate Trend + Click Rate Trend — bars colored vs trailing-4-bucket average so trends pop.
+- Replace the Engagement Breakdown bar chart with a recharts `PieChart` (donut).
+- Port `_ticket_drawer.tsx` → `_newsletter_drawer.tsx`. Click a newsletter row anywhere → side-panel slides in with full per-newsletter detail (uses the existing `GET /newsletter/{message_id}` route).
+- Filter pills at the top: "All Campaigns" + one pill per campaign. Click filters every chart + table on the page.
+- Click-by-link breakdown if GetResponse exposes it.
+
+These add `recharts` + `lucide-react` to widget deps.
 
 ---
 
