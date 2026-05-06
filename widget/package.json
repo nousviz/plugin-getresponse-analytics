@@ -1,0 +1,16 @@
+{
+  "name": "getresponse-analytics-widgets",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Plugin-shipped React widgets for getresponse-analytics: TrendCards, NewslettersTable.",
+  "scripts": {
+    "build": "./build.sh",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "esbuild": "^0.21.0",
+    "typescript": "^5.4.0"
+  }
+}

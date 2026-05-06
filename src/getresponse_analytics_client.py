@@ -45,7 +45,7 @@ class GetResponseClient:
         self._session.headers.update({
             "X-Auth-Token": f"api-key {api_key}",
             "Accept": "application/json",
-            "User-Agent": "nousviz-plugin-getresponse-analytics/0.1.0",
+            "User-Agent": "nousviz-plugin-getresponse-analytics/0.2.0",
         })
 
     # ── Low-level ────────────────────────────────────────────────────────

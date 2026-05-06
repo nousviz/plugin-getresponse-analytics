@@ -12,7 +12,7 @@
 
 name: getresponse-analytics
 display_name: GetResponse Analytics
-version: 0.1.0
+version: 0.2.0
 description: >
   Newsletter analytics from GetResponse — subscribers, sends, open rate,
   click rate, bounces, unsubscribes — synced twice daily into NousViz.
@@ -171,3 +171,22 @@ setup_checklist:
     - id: first_sync
       label: Run the first sync
       done_if: first_sync_success
+
+
+# Frontend components ─────────────────────────────────────────────────────────
+# Plugin-shipped React widgets (added v0.2.0). Operators must "Trust this
+# plugin" once after install before NousViz dynamically imports the bundles.
+#
+# `trusted` and `needs_consent` are required by NousViz core's install
+# response Pydantic model — without them, install POST returns 500
+# ResponseValidationError. Sensible defaults: trusted=false (operator
+# hasn't clicked Trust yet), needs_consent=true (this plugin ships JS).
+
+frontend:
+  trusted: false
+  needs_consent: true
+  components:
+    - name: TrendCards
+      path: widget/dist/TrendCards.js
+    - name: NewslettersTable
+      path: widget/dist/NewslettersTable.js

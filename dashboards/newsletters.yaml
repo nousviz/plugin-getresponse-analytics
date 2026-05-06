@@ -1,69 +1,200 @@
 name: newsletters
 label: Newsletters
-description: Every GetResponse newsletter ever sent — full table with stats per send
+description: Every GetResponse newsletter ever sent — KPIs, sortable history, progress bars
 db_engine: postgres
 hide_period: true
 
-panels:
-  - id: total_newsletters
-    type: stat
-    label: Newsletters tracked
-    query: SELECT count(*)::int AS value FROM getresponse_newsletters
-    fallback_empty: true
-
-  - id: oldest_send
-    type: stat
-    label: Oldest send
-    query: |
-      SELECT to_char(MIN(sent_at), 'YYYY-MM-DD') AS value
-      FROM getresponse_newsletters
-      WHERE sent_at IS NOT NULL
-    fallback_empty: true
-
-  - id: latest_send
-    type: stat
-    label: Latest send
-    query: |
-      SELECT to_char(MAX(sent_at), 'YYYY-MM-DD') AS value
-      FROM getresponse_newsletters
-      WHERE sent_at IS NOT NULL
-    fallback_empty: true
-
-  - id: avg_send_size
-    type: stat
-    label: Avg send size
-    query: |
-      SELECT ROUND(AVG(total_sent))::int AS value
-      FROM getresponse_newsletters
-      WHERE total_sent IS NOT NULL AND total_sent > 0
-    fallback_empty: true
+# Stat panels removed in v0.2.0 — TrendCards strip below carries the
+# headline metrics with sparklines + deltas instead of bare numbers.
+panels: []
 
 widgets:
-  # Per-campaign send count (last 12 months).
-  - type: bar_chart
-    position: { row: 1, col: 0, width: 4 }
+  # ── VOLUME row ──────────────────────────────────────────────────────────
+  - type: custom
+    position: { row: 1, col: 0, width: 1 }
     config:
-      title: Sends per campaign (last 12 months)
-      custom_sql: |
-        SELECT COALESCE(c.name, '(unknown)') AS campaign,
-               COUNT(*)::int                  AS sends
-        FROM getresponse_newsletters n
-        LEFT JOIN getresponse_campaigns c ON c.campaign_id = n.campaign_id
-        WHERE n.sent_at >= now() - INTERVAL '12 months'
-        GROUP BY COALESCE(c.name, '(unknown)')
-        ORDER BY sends DESC
-        LIMIT 25
-      x: campaign
-      y: [sends]
-      labels: ["Newsletters sent"]
-      fallback_empty: true
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               COUNT(*)::int AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Newsletters per month
+      value_format: number
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
 
-  # Full newsletter list — every send, sortable.
-  - type: table
-    position: { row: 2, col: 0, width: 4 }
+  - type: custom
+    position: { row: 1, col: 1, width: 1 }
     config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               COALESCE(SUM(total_sent), 0)::int AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Emails sent per month
+      value_format: compact
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 1, col: 2, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('week', sent_at), 'YYYY-MM-DD') AS week,
+               COUNT(*)::int AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND sent_at >= now() - INTERVAL '12 weeks'
+        GROUP BY date_trunc('week', sent_at)
+        ORDER BY date_trunc('week', sent_at)
+      period_key: week
+      value_key: total
+      label: Sent this week
+      value_format: number
+      compare_period_offset: 1
+      compare_period_label: vs prior week
+      engine: postgres
+
+  - type: custom
+    position: { row: 1, col: 3, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(AVG(total_sent))::int AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND total_sent IS NOT NULL AND total_sent > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Avg send size
+      value_format: compact
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  # ── ENGAGEMENT row ──────────────────────────────────────────────────────
+  - type: custom
+    position: { row: 2, col: 0, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(unique_opens)::numeric
+                  / NULLIF(SUM(COALESCE(total_delivered, total_sent)), 0)) * 100, 1
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND total_sent > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Avg open rate
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 2, col: 1, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(unique_clicks)::numeric
+                  / NULLIF(SUM(COALESCE(total_delivered, total_sent)), 0)) * 100, 1
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND total_sent > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Avg click rate
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 2, col: 2, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(unique_clicks)::numeric / NULLIF(SUM(unique_opens), 0)) * 100, 1
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND unique_opens > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Avg CTOR (clicks/opens)
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  # ── LOSSES card ─────────────────────────────────────────────────────────
+  - type: custom
+    position: { row: 2, col: 3, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(total_bounced)::numeric / NULLIF(SUM(total_sent), 0)) * 100, 2
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND total_sent > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Bounce rate
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  # ── All newsletters table — custom widget with progress-bar columns ────
+  - type: custom
+    position: { row: 3, col: 0, width: 4 }
+    config:
+      component: NewslettersTable
       title: All newsletters
-      custom_sql: |
+      page_size: 50
+      query: |
         SELECT
           to_char(n.sent_at, 'YYYY-MM-DD HH24:MI')                 AS sent_on,
           n.subject                                                AS subject,
@@ -80,23 +211,25 @@ widgets:
                THEN ROUND((n.unique_clicks::numeric
                            / NULLIF(COALESCE(n.total_delivered, n.total_sent), 0)) * 100, 1)
                ELSE NULL END                                       AS click_rate,
+          CASE WHEN COALESCE(n.unique_opens, 0) > 0
+               THEN ROUND((n.unique_clicks::numeric
+                           / NULLIF(n.unique_opens, 0)) * 100, 1)
+               ELSE NULL END                                       AS ctor,
           COALESCE(n.unsubscribes, 0)                              AS unsubs,
-          COALESCE(n.total_bounced, 0)                             AS bounced,
-          n.message_id                                             AS message_id
+          COALESCE(n.total_bounced, 0)                             AS bounced
         FROM getresponse_newsletters n
         LEFT JOIN getresponse_campaigns c ON c.campaign_id = n.campaign_id
         ORDER BY n.sent_at DESC NULLS LAST, n.last_synced_at DESC
       columns:
-        - { field: sent_on,    label: "Sent"        }
-        - { field: subject,    label: "Subject"     }
-        - { field: campaign,   label: "Campaign"    }
-        - { field: status,     label: "Status"      }
-        - { field: sent,       label: "Sent"        }
-        - { field: opens,      label: "Opens"       }
-        - { field: open_rate,  label: "Open rate %" }
-        - { field: clicks,     label: "Clicks"      }
-        - { field: click_rate, label: "Click rate %"}
-        - { field: unsubs,     label: "Unsubs"      }
-        - { field: bounced,    label: "Bounced"     }
-        - { field: message_id, label: "Message ID"  }
-      fallback_empty: true
+        - { field: sent_on,    label: "Sent",        display: text }
+        - { field: subject,    label: "Subject",     display: text }
+        - { field: campaign,   label: "Campaign",    display: text }
+        - { field: sent,       label: "Sent #",      display: number, format: integer }
+        - { field: opens,      label: "Opens",       display: number, format: integer }
+        - { field: open_rate,  label: "Open rate",   display: progress_bar, max: 100, format: percent }
+        - { field: clicks,     label: "Clicks",      display: number, format: integer }
+        - { field: click_rate, label: "Click rate",  display: number, format: percent }
+        - { field: ctor,       label: "CTOR",        display: progress_bar, max: 50, format: percent }
+        - { field: unsubs,     label: "Unsubs",      display: number, format: integer }
+        - { field: bounced,    label: "Bounced",     display: number, format: integer }
+      engine: postgres

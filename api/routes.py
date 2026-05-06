@@ -97,7 +97,7 @@ def health_check() -> dict[str, Any]:
             (newsletters_n,) = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.1.0",
+            "version": "0.2.0",
             "ok": True,
             "campaigns_count": campaigns_n,
             "newsletters_count": newsletters_n,

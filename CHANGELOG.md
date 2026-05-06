@@ -10,6 +10,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.2.0] — Newsletters page redesign (cards + progress bars)
+
+### Added
+
+- **8 TrendCards on the Newsletters page**, in 2 rows of 4, replacing the 4 plain stat tiles. Each card has a big tabular number, MoM delta with arrow, and an auto-zoomed sparkline of the underlying time series:
+  - VOLUME: Newsletters per month · Emails sent per month · Sent this week
+  - ENGAGEMENT: Avg open rate · Avg click rate · Avg CTOR (click-to-open rate)
+  - LOSSES: Bounce rate · Unsubscribe rate
+- **`NewslettersTable` custom widget** — replaces the stock declarative table on the Newsletters page. Open rate and CTOR (click-to-open rate) cells now render with an inline horizontal progress bar alongside the numeric value, so the operator can scan the column and spot under/over-performers at a glance. Columns are sortable — click a header to toggle asc/desc.
+- **CTOR column** (click-to-open rate, `unique_clicks / unique_opens * 100`) — better signal of message engagement than raw click rate, which is dragged down by deliverability factors. Click rate column is kept for completeness.
+
+### Changed
+
+- "Sends per campaign (last 12 months)" bar chart **removed**. With a single-campaign account it rendered as one giant blue rectangle, providing no signal. It will return in a later version when the chart has multiple campaigns to compare.
+- Newsletters dashboard panel order: TrendCards strip → All newsletters table.
+
+### Notes
+
+- v0.2.0 only updates the Newsletters page. The Overview dashboard is unchanged — it gets the same treatment in v0.3.0 along with the recharts trend charts, donut, drawer drill-down, and filter pills.
+- Widget bundles (`TrendCards.js`, `NewslettersTable.js`) ship without `recharts` or `lucide-react` — inline SVG sparklines + `<div>` progress bars only. Keeps the bundle small.
+
+---
+
 ## [0.1.0] — Initial release: GetResponse newsletter analytics
 
 ### Added
