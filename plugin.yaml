@@ -1,145 +1,128 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # plugin.yaml — getresponse-analytics
 #
-# This is the manifest the NousViz install handler reads. Every field is
-# documented inline. Keep this file at the plugin root.
+# Pulls newsletter analytics from GetResponse v3 REST API and renders
+# them as a Newsletter Analytics dashboard inside NousViz. v0.1.0 ships
+# with stock declarative panels; the avizo-jira-style custom widget
+# layer (TrendCards strip, recharts trends, click-row drawer) lands in
+# v0.2.0.
 #
-# When you scaffold a new plugin via `scripts/new-plugin.sh`, every
-# `getresponse-analytics` / `getresponse_analytics` / `Example` here is rewritten to
-# your slug. Don't manually edit before running the script.
-#
-# Reference: docs/02-plugin-contract.md
+# Reference: docs/02-plugin-contract.md in the parent SDK guide.
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Identity ────────────────────────────────────────────────────────────────────
-# `name` is the slug. Must match the repo name (minus a leading `plugin-`
-# if present). Lowercase, hyphens, no spaces. Used as URL prefix.
 name: getresponse-analytics
-display_name: Getresponse Analytics
+display_name: GetResponse Analytics
 version: 0.1.0
 description: >
-  A minimal NousViz plugin scaffold demonstrating manifest, migrations,
-  sync, hooks, dashboards, and a custom widget. Replace this with what
-  your plugin actually does.
+  Newsletter analytics from GetResponse — subscribers, sends, open rate,
+  click rate, bounces, unsubscribes — synced twice daily into NousViz.
 
 license: MIT
-icon: package                      # Lucide icon name. See lucide.dev/icons.
-# Allowed categories: analytics, content, monitoring, integration,
-# productivity, compliance, premium, community. See docs/02-plugin-contract.md.
-category: integration
-tags: [example, scaffold]
-# Allowed visibility values: public, public_premium, fully_private.
-# Use fully_private for first-party/internal plugins (install via direct URL only).
+icon: mail
+category: analytics
+tags: [getresponse, newsletter, email, analytics, marketing]
 visibility: fully_private
 
 publisher:
-  slug: your-org
-  name: Your Org
-  # contact_email is optional — uncomment and set before tagging your release.
-  # contact_email: ops@your-org.example
+  slug: statsdrone
+  name: StatsDrone
 
-repository: git@github.com:your-org/plugin-getresponse-analytics.git
+repository: git@github.com:statsdroneadmin/getresponse-analytics.git
 
-
-# Long description (Markdown) ─────────────────────────────────────────────────
-# Shown on the plugin page's About tab. Keep concise.
 
 long_description: |
   ## What this plugin does
 
-  Replace this paragraph with what your plugin actually does. Pull
-  data from where, render what, on what schedule.
+  Imports newsletter analytics from your GetResponse account into
+  NousViz so you can see open rate, click rate, bounce rate, and
+  subscriber growth across all your campaigns (GetResponse's term for
+  subscriber lists) in one dashboard.
 
   ## Setup
 
-  1. Install via the marketplace (private SSH URL).
-  2. In Settings, configure connection.
-  3. Click "Test connection" to verify.
-  4. Click "Run sync" to populate the table.
+  1. Install via "Install from Git" with the SSH URL above.
+  2. Settings tab → paste your GetResponse API key (get one at
+     [GetResponse → Integrations → API](https://app.getresponse.com/api)).
+  3. Click **Test connection** — toast should confirm `Connection OK`.
+  4. Click **Run sync** — first sync pulls all campaigns + newsletters.
+     Takes a couple of minutes if you have hundreds of newsletters.
+  5. After the first sync, the Overview tab populates with KPIs and
+     trend charts. The Newsletters tab lists every send ever.
+
+  Subsequent syncs run twice a day automatically (3 AM + 3 PM UTC).
 
 
 # Infrastructure requirements ─────────────────────────────────────────────────
 
 requires:
   postgres: true
-  postgres_version: "14"
 
 
 # Connections ─────────────────────────────────────────────────────────────────
-# Credentials and non-secret config the operator fills in. Secret fields
-# (password, file with secret:true) go to the encrypted `credentials` table;
-# non-secret fields go to `plugin_settings`.
-#
-# Reference: docs/02-plugin-contract.md "Connections"
+# GetResponse uses a single API key for auth (header
+# `X-Auth-Token: api-key <KEY>`). No OAuth, no separate base URL —
+# the API endpoint is fixed at https://api.getresponse.com/v3.
 
 connections:
-  - name: example_api
+  - name: getresponse
     type: api_key
     required: true
-    env_prefix: EXAMPLE_                # Legacy compat; can ignore on new plugins
-    label: Example API
+    label: GetResponse API
     description: >
-      Replace this with what your external API needs.
+      API key from your GetResponse account (Integrations → API).
     fields:
       - name: api_key
-        label: API Key
-        type: password                  # secret — goes to credentials table
+        label: API key
+        type: password
         required: true
-        description: API key from your external service.
-
-      - name: base_url
-        label: Base URL
-        type: url                       # non-secret — plugin_settings
-        required: false
-        scheme: https
-        default: https://api.example.com
-        description: Override only for non-production endpoints.
+        description: >
+          GetResponse API key. Stored encrypted; never echoed to logs.
 
 
 # Databases ───────────────────────────────────────────────────────────────────
-# Tables this plugin owns. Listed here so core can grant SELECT to the
-# nousviz_plugin role at install time. The `table_prefix` is convention:
-# all your tables start with this prefix to avoid collisions with sibling
-# plugins.
 
 databases:
   postgres:
-    table_prefix: getr_                   # adjust per-plugin; keep short
+    table_prefix: getresponse_
     tables:
-      - getr_items
-      - getr_sync_state
+      - getresponse_campaigns
+      - getresponse_newsletters
+      - getresponse_subscribers_history
+      - getresponse_sync_state
 
 
 # Navigation ──────────────────────────────────────────────────────────────────
-# How the plugin appears in the sidebar. Single entry = collapses to one
-# sidebar link. Multiple entries = expandable group. The path matches
-# /plugin/<slug> by default; if you have multiple dashboards, use multiple
-# entries with /plugin/<slug>/<dashboard-name> hrefs.
 
 navigation:
-  - label: Example
-    path: /plugin/getresponse-analytics
-    icon: Package
+  - label: Overview
+    href: /plugin/getresponse-analytics/overview
+    icon: LayoutDashboard
+  - label: Newsletters
+    href: /plugin/getresponse-analytics/newsletters
+    icon: Mail
+  - label: Settings
+    href: /plugin/getresponse-analytics/settings
+    icon: Settings
 
 
 # Dashboards ──────────────────────────────────────────────────────────────────
-# Tab definitions. Each dashboard becomes a tab on the plugin page.
-# `name` is the URL slug after /plugin/<slug>/; `file` is relative to plugin root.
 
 dashboards:
   - name: overview
     label: Overview
     file: dashboards/overview.yaml
+  - name: newsletters
+    label: Newsletters
+    file: dashboards/newsletters.yaml
 
 
 # Sync ────────────────────────────────────────────────────────────────────────
-# Periodic data import. See docs/06-sync-and-jobs.md.
-# `execution_mode: async` is right for almost every real plugin — runs
-# in the jobs-worker, no 10-minute HTTP cap, cancellable.
+# Twice a day (3 AM and 3 PM UTC). Per-list newsletter stats don't move
+# fast enough to justify hourly syncs.
 
 sync:
   script: src/getresponse_analytics_sync.py
-  schedule: "0 */6 * * *"               # every 6 hours; cron 5-field
+  schedule: "0 3,15 * * *"
   supports_incremental: false
   execution_mode: async
   concurrency_policy: skip_if_running
@@ -147,9 +130,6 @@ sync:
 
 
 # Lifecycle hooks ─────────────────────────────────────────────────────────────
-# Python callbacks fired on plugin events. See docs/06-sync-and-jobs.md
-# "Lifecycle hooks". Each value is `<module-path>:<function-name>` relative
-# to the plugin root.
 
 hooks:
   on_credentials_saved:   hooks.lifecycle:on_credentials_saved
@@ -157,12 +137,6 @@ hooks:
 
 
 # Declarative actions ─────────────────────────────────────────────────────────
-# Buttons that appear in standard slots on the plugin page. Each fires a
-# route in api/routes.py. The route returns a `{toast, level, navigate?}`
-# dict and core renders it.
-#
-# Available slots: settings_tab_footer | plugin_page_header
-# Predicates for `disabled_when` / `visible_when`: see plugin_predicates.py
 
 actions:
   - id: test_connection
@@ -179,20 +153,17 @@ actions:
     style: primary
     icon: download
     endpoint: POST /api/plugins/getresponse-analytics/sync-now
-    confirm: "Trigger a full sync now?"
+    confirm: "Trigger a full sync now? Initial sync may take a few minutes."
     disabled_when: sync_in_progress
 
 
 # Setup checklist ─────────────────────────────────────────────────────────────
-# Onboarding ladder shown on the plugin page until all items are done.
-# Each item's `done_if` is a predicate name; predicate definitions in
-# plugin_predicates.py.
 
 setup_checklist:
   show_until: all_done
   items:
     - id: save_credentials
-      label: Configure connection
+      label: Configure GetResponse API key
       done_if: credentials_saved
     - id: test_connection
       label: Verify connection — click "Test connection"
@@ -200,6 +171,3 @@ setup_checklist:
     - id: first_sync
       label: Run the first sync
       done_if: first_sync_success
-    - id: schedule_live
-      label: Confirm automatic sync is scheduled
-      done_if: schedule_active

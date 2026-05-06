@@ -1,187 +1,341 @@
 """
 src/getresponse_analytics_sync.py — Sync script for getresponse-analytics.
 
-Subclasses BaseSyncScript so every invocation gets a job_runs row,
-heartbeat support, and cancel-check support automatically.
+One run = one full refresh of campaigns + newsletters + per-newsletter
+statistics, plus a daily snapshot of subscriber counts per campaign.
 
-The filename is slug-prefixed (`getresponse_analytics_sync.py`, not bare
-`sync.py`) so it can't collide with a sibling plugin's `sync.py`
-via Python's sys.modules cache. See appendix-gotchas.md G-1.
+Pipeline:
+  1. Probe /accounts. Fail fast if the API key is bad.
+  2. List campaigns (subscriber lists). Upsert getresponse_campaigns.
+     For each, fetch the active subscriber count and append a row to
+     getresponse_subscribers_history (PK is (snapshot_date, campaign_id)
+     so reruns the same day overwrite, not duplicate).
+  3. Iterate newsletters paginated. Upsert getresponse_newsletters with
+     just the metadata.
+  4. For each newsletter, fetch /newsletters/{id}/statistics and update
+     the count columns on getresponse_newsletters.
+  5. Update sync-state checkpoint.
 
-Reference: docs/06-sync-and-jobs.md
+Reference: docs/06-sync-and-jobs.md in the parent SDK guide.
 """
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
 from typing import Any
 
-# SDK imports — never import from apps.* (those are core internals).
-# nousviz_sdk is the stable plugin contract.
-#
-# BaseSyncScript lives at nousviz_sdk.sync — it's not re-exported from the
-# package root. Import it from the submodule. Everything else comes from the
-# package root.
-#
-# Imports are bare on purpose. NEVER wrap SDK imports in try/except ImportError:
-# the plugin loader surfaces import failures in /system/logs?source=plugin_loader
-# with a useful stack. A defensive guard here would silently demote a hard
-# failure into a None-shaped runtime crash later. See docs/02-plugin-contract.md
-# "Validator" notes and docs/07-shipping-and-operator-flow.md "Plugin failed to
-# load".
 from nousviz_sdk.sync import BaseSyncScript
 from nousviz_sdk.jobs import heartbeat, check_cancelled
 from nousviz_sdk import (
     get_pg_conn,
     get_credential,
-    get_connection_field,
     log_event,
 )
 
+# Slug-prefixed import — avoids G-1 sys.modules collision with sibling plugins.
+from getresponse_analytics_client import GetResponseClient, GetResponseError
+
 
 PLUGIN_SLUG = "getresponse-analytics"
-DEFAULT_BASE_URL = "https://api.example.com"
 
 
-class ExamplePluginSync(BaseSyncScript):
-    """One run = one full refresh of getr_items.
+def _parse_dt(value: Any) -> datetime | None:
+    """GetResponse returns ISO-8601 timestamps. Tolerate None and trailing Z."""
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value
+    s = str(value).replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(s)
+    except ValueError:
+        return None
 
-    A real plugin would fetch from an external API. This skeleton just
-    upserts a fixed set of demo rows so the dashboard has something to
-    show after first install. Replace `_fetch_items` with your real
-    fetch logic.
-    """
 
+def _safe_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class GetResponseAnalyticsSync(BaseSyncScript):
     plugin_id = PLUGIN_SLUG
 
     def run(self, since: str | None = None) -> dict[str, Any]:
-        # Read non-secret config + secret credential. Both go through
-        # the SDK; never read os.environ or .env directly.
         api_key = get_credential(PLUGIN_SLUG, "api_key") or ""
-        base_url = get_connection_field(PLUGIN_SLUG, "base_url") or DEFAULT_BASE_URL
-
         if not api_key:
             raise RuntimeError(
-                "api_key credential not configured. Have the operator save "
-                "credentials on the Settings tab first."
+                "GetResponse api_key is not configured. Save it on the "
+                "Settings tab first, then click Run sync."
             )
 
-        self._log("info", f"Sync starting against {base_url}")
+        client = GetResponseClient(api_key=api_key)
 
-        # 1. Fetch
-        items = self._fetch_items(base_url, api_key, since=since)
-        # heartbeat() and check_cancelled() are MODULE-LEVEL functions in
-        # nousviz_sdk.jobs — NOT methods on BaseSyncScript. See docs/sdk-surface.md.
-        heartbeat(progress={"phase": "fetched", "rows_seen": len(items)})
+        # 1. Probe — fail fast on bad credentials.
+        log_event("info", "GetResponse sync starting — probing /accounts")
+        try:
+            account = client.probe()
+        except GetResponseError as e:
+            raise RuntimeError(f"Auth probe failed: {e}") from e
+        log_event(
+            "info",
+            f"Authenticated as {account.get('email') or account.get('login') or account.get('accountId')}",
+        )
+        heartbeat(progress={"phase": "authenticated"})
 
-        # 2. Upsert in batches; check for cancellation between batches.
-        rows_written = 0
-        for batch in self._batches(items, size=100):
+        # 2. Campaigns + subscriber-count snapshot.
+        if check_cancelled():
+            return {"cancelled": True, "phase": "before_campaigns"}
+
+        campaigns = client.list_campaigns()
+        log_event("info", f"Fetched {len(campaigns)} campaigns")
+        heartbeat(progress={"phase": "campaigns_listed", "campaigns": len(campaigns)})
+
+        snapshot_date = datetime.now(timezone.utc).date()
+        for c in campaigns:
+            campaign_id = c.get("campaignId") or c.get("id")
+            if not campaign_id:
+                continue
+            # Subscriber count is a separate endpoint per campaign.
+            try:
+                subs = client.campaign_subscriber_count(campaign_id)
+            except GetResponseError as e:
+                log_event(
+                    "warning",
+                    f"Could not fetch subscriber count for campaign {campaign_id}",
+                    detail={"error": str(e)},
+                )
+                subs = 0
+
+            self._upsert_campaign(
+                campaign_id=campaign_id,
+                name=str(c.get("name") or "(unnamed)"),
+                subscribers_count=subs,
+                created_on=_parse_dt(c.get("createdOn")),
+                raw=c,
+            )
+            self._upsert_subscriber_snapshot(
+                snapshot_date=snapshot_date,
+                campaign_id=campaign_id,
+                total_count=subs,
+            )
+        heartbeat(progress={"phase": "campaigns_done", "count": len(campaigns)})
+
+        # 3. + 4. Newsletters + per-newsletter statistics.
+        if check_cancelled():
+            return {"cancelled": True, "phase": "before_newsletters"}
+
+        newsletters_seen = 0
+        stats_fetched = 0
+        for n in client.list_newsletters():
             if check_cancelled():
-                self._log("warning", "Sync cancelled by operator")
-                return {"rows_synced": rows_written, "cancelled": True}
+                log_event("warning", "Sync cancelled mid-newsletter-loop")
+                return {
+                    "cancelled": True,
+                    "phase": "newsletters",
+                    "seen": newsletters_seen,
+                }
 
-            self._upsert_batch(batch)
-            rows_written += len(batch)
-            heartbeat(progress={
-                "phase": "writing",
-                "rows_written": rows_written,
-                "rows_seen": len(items),
-            })
+            message_id = n.get("newsletterId") or n.get("id")
+            if not message_id:
+                continue
 
-        # 3. Update the sync-state checkpoint.
-        self._update_checkpoint(rows_written)
-
-        self._log("info", f"Sync complete: {rows_written} items")
-        return {"rows_synced": rows_written}
-
-    # ── Fetch ────────────────────────────────────────────────────────────
-
-    def _fetch_items(
-        self, base_url: str, api_key: str, since: str | None
-    ) -> list[dict[str, Any]]:
-        """Replace this with your real fetch.
-
-        For the skeleton, return a small fixture so the dashboard has
-        data on first run. In a real plugin, do something like:
-
-            import requests
-            r = requests.get(
-                f"{base_url}/items",
-                headers={"Authorization": f"Bearer {api_key}"},
-                params={"since": since} if since else {},
-                timeout=30,
+            self._upsert_newsletter_metadata(
+                message_id=message_id,
+                campaign_id=(n.get("campaign") or {}).get("campaignId")
+                            or n.get("campaignId"),
+                subject=n.get("subject"),
+                name=n.get("name"),
+                sent_at=_parse_dt(n.get("sendOn")),
+                status=str(n.get("status") or "") or None,
+                raw=n,
             )
-            r.raise_for_status()
-            return r.json()["items"]
-        """
-        return [
-            {"external_id": "alpha-1", "name": "Alpha", "category": "type-a", "score": 87.5, "is_active": True},
-            {"external_id": "alpha-2", "name": "Alpha 2", "category": "type-a", "score": 91.2, "is_active": True},
-            {"external_id": "beta-1",  "name": "Beta",  "category": "type-b", "score": 72.0, "is_active": True},
-            {"external_id": "beta-2",  "name": "Beta 2","category": "type-b", "score": 65.8, "is_active": False},
-            {"external_id": "gamma-1", "name": "Gamma", "category": "type-c", "score": 55.1, "is_active": True},
-        ]
+            newsletters_seen += 1
+
+            # Fetch statistics — non-fatal if a single newsletter's
+            # stats endpoint hiccups. We've still recorded the metadata.
+            try:
+                stats = client.newsletter_statistics(message_id)
+                self._update_newsletter_stats(message_id, stats)
+                stats_fetched += 1
+            except GetResponseError as e:
+                log_event(
+                    "warning",
+                    f"Stats unavailable for newsletter {message_id}",
+                    detail={"error": str(e)},
+                )
+
+            if newsletters_seen % 25 == 0:
+                heartbeat(progress={
+                    "phase": "newsletters",
+                    "seen": newsletters_seen,
+                    "stats_fetched": stats_fetched,
+                })
+
+        heartbeat(progress={
+            "phase": "newsletters_done",
+            "seen": newsletters_seen,
+            "stats_fetched": stats_fetched,
+        })
+
+        # 5. Checkpoint.
+        self._update_checkpoint({
+            "campaigns": len(campaigns),
+            "newsletters_seen": newsletters_seen,
+            "stats_fetched": stats_fetched,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        log_event(
+            "info",
+            f"GetResponse sync complete: {len(campaigns)} campaigns, "
+            f"{newsletters_seen} newsletters, {stats_fetched} stats",
+        )
+        return {
+            "campaigns": len(campaigns),
+            "newsletters_seen": newsletters_seen,
+            "stats_fetched": stats_fetched,
+        }
 
     # ── Database ─────────────────────────────────────────────────────────
 
-    def _upsert_batch(self, batch: list[dict[str, Any]]) -> None:
-        """Idempotent UPSERT — safe to retry."""
-        with get_pg_conn() as conn:
-            cur = conn.cursor()
-            for item in batch:
-                cur.execute(
-                    """
-                    INSERT INTO getr_items (
-                        external_id, name, category, score, is_active,
-                        raw_data, synced_at, updated_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, now(), now())
-                    ON CONFLICT (external_id) DO UPDATE SET
-                        name      = EXCLUDED.name,
-                        category  = EXCLUDED.category,
-                        score     = EXCLUDED.score,
-                        is_active = EXCLUDED.is_active,
-                        raw_data  = EXCLUDED.raw_data,
-                        synced_at = EXCLUDED.synced_at,
-                        updated_at = EXCLUDED.updated_at
-                    """,
-                    (
-                        item["external_id"],
-                        item["name"],
-                        item.get("category"),
-                        item.get("score"),
-                        item.get("is_active", True),
-                        "{}",
-                    ),
-                )
-            conn.commit()
-
-    def _update_checkpoint(self, rows_written: int) -> None:
+    def _upsert_campaign(
+        self,
+        *,
+        campaign_id: str,
+        name: str,
+        subscribers_count: int,
+        created_on: datetime | None,
+        raw: dict[str, Any],
+    ) -> None:
         with get_pg_conn() as conn:
             cur = conn.cursor()
             cur.execute(
                 """
-                INSERT INTO getr_sync_state (key, value, updated_at)
-                VALUES ('last_sync', %s::jsonb, now())
-                ON CONFLICT (key) DO UPDATE SET
-                    value = EXCLUDED.value,
-                    updated_at = EXCLUDED.updated_at
+                INSERT INTO getresponse_campaigns
+                    (campaign_id, name, subscribers_count, created_on, raw_data, last_synced_at)
+                VALUES (%s, %s, %s, %s, %s::jsonb, now())
+                ON CONFLICT (campaign_id) DO UPDATE SET
+                    name              = EXCLUDED.name,
+                    subscribers_count = EXCLUDED.subscribers_count,
+                    created_on        = EXCLUDED.created_on,
+                    raw_data          = EXCLUDED.raw_data,
+                    last_synced_at    = now()
                 """,
-                ('{"rows_written": %d}' % rows_written,),
+                (campaign_id, name, subscribers_count, created_on, json.dumps(raw)),
             )
             conn.commit()
 
-    # ── Helpers ──────────────────────────────────────────────────────────
+    def _upsert_subscriber_snapshot(
+        self,
+        *,
+        snapshot_date,
+        campaign_id: str,
+        total_count: int,
+    ) -> None:
+        with get_pg_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO getresponse_subscribers_history
+                    (snapshot_date, campaign_id, total_count)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (snapshot_date, campaign_id) DO UPDATE SET
+                    total_count = EXCLUDED.total_count
+                """,
+                (snapshot_date, campaign_id, total_count),
+            )
+            conn.commit()
 
-    @staticmethod
-    def _batches(rows: list, size: int):
-        for i in range(0, len(rows), size):
-            yield rows[i : i + size]
+    def _upsert_newsletter_metadata(
+        self,
+        *,
+        message_id: str,
+        campaign_id: str | None,
+        subject: str | None,
+        name: str | None,
+        sent_at: datetime | None,
+        status: str | None,
+        raw: dict[str, Any],
+    ) -> None:
+        with get_pg_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO getresponse_newsletters
+                    (message_id, campaign_id, subject, name, sent_at, status,
+                     raw_data, last_synced_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, now())
+                ON CONFLICT (message_id) DO UPDATE SET
+                    campaign_id    = EXCLUDED.campaign_id,
+                    subject        = EXCLUDED.subject,
+                    name           = EXCLUDED.name,
+                    sent_at        = EXCLUDED.sent_at,
+                    status         = EXCLUDED.status,
+                    raw_data       = EXCLUDED.raw_data,
+                    last_synced_at = now()
+                """,
+                (message_id, campaign_id, subject, name, sent_at, status, json.dumps(raw)),
+            )
+            conn.commit()
 
-    def _log(self, level: str, message: str, detail: dict | None = None) -> None:
-        """Forward to nousviz_sdk.log_event for structured /system/logs entries."""
-        log_event(level, message, detail=detail)
+    def _update_newsletter_stats(self, message_id: str, stats: dict[str, Any]) -> None:
+        """Fold the /statistics payload into the existing row.
+
+        Field names from GetResponse v3 — using `.get()` defensively
+        because the API has shipped variants over time.
+        """
+        with get_pg_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE getresponse_newsletters SET
+                    total_sent       = %s,
+                    total_delivered  = %s,
+                    unique_opens     = %s,
+                    total_opens      = %s,
+                    unique_clicks    = %s,
+                    total_clicks     = %s,
+                    total_bounced    = %s,
+                    unsubscribes     = %s,
+                    complaints       = %s,
+                    last_synced_at   = now()
+                WHERE message_id = %s
+                """,
+                (
+                    _safe_int(stats.get("sent")),
+                    _safe_int(stats.get("totalDelivered") or stats.get("delivered")),
+                    _safe_int(stats.get("uniqueOpened") or stats.get("uniqueOpens")),
+                    _safe_int(stats.get("totalOpened") or stats.get("totalOpens")),
+                    _safe_int(stats.get("uniqueClicked") or stats.get("uniqueClicks")),
+                    _safe_int(stats.get("totalClicked") or stats.get("totalClicks")),
+                    _safe_int(stats.get("totalBounced") or stats.get("bounced")),
+                    _safe_int(stats.get("unsubscribed") or stats.get("unsubscribes")),
+                    _safe_int(stats.get("complaints") or stats.get("complained")),
+                    message_id,
+                ),
+            )
+            conn.commit()
+
+    def _update_checkpoint(self, payload: dict[str, Any]) -> None:
+        with get_pg_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO getresponse_sync_state (key, value, updated_at)
+                VALUES ('last_sync', %s::jsonb, now())
+                ON CONFLICT (key) DO UPDATE SET
+                    value      = EXCLUDED.value,
+                    updated_at = now()
+                """,
+                (json.dumps(payload),),
+            )
+            conn.commit()
 
 
 if __name__ == "__main__":
-    ExamplePluginSync().main()
+    GetResponseAnalyticsSync().main()
