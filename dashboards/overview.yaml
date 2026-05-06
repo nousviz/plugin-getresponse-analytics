@@ -1,89 +1,239 @@
 name: overview
 label: Overview
-description: GetResponse newsletter analytics — KPIs, trends, and most recent sends
+description: GetResponse newsletter analytics — KPIs, top 25 sends, and trend charts
 db_engine: postgres
 hide_period: true
 
-# ── Headline KPIs (stat strip) ───────────────────────────────────────────────
-# Stock declarative `stat` panels for v0.1.0. The richer
-# TrendCards-style strip with sparklines + deltas lands in v0.2.0.
-
-panels:
-  - id: total_subscribers
-    type: stat
-    label: Total subscribers
-    query: |
-      SELECT COALESCE(SUM(subscribers_count), 0)::int AS value
-      FROM getresponse_campaigns
-    fallback_empty: true
-
-  - id: emails_sent_30d
-    type: stat
-    label: Emails sent (30d)
-    query: |
-      SELECT COALESCE(SUM(total_sent), 0)::int AS value
-      FROM getresponse_newsletters
-      WHERE sent_at >= now() - INTERVAL '30 days'
-    fallback_empty: true
-
-  - id: avg_open_rate
-    type: stat
-    label: Avg open rate (30d)
-    format: percent
-    query: |
-      WITH d AS (
-        SELECT
-          COALESCE(SUM(unique_opens), 0)::numeric    AS opens,
-          NULLIF(COALESCE(SUM(total_delivered), SUM(total_sent)), 0)::numeric AS denom
-        FROM getresponse_newsletters
-        WHERE sent_at >= now() - INTERVAL '30 days'
-      )
-      SELECT CASE WHEN denom IS NULL OR denom = 0 THEN NULL
-                  ELSE ROUND((opens / denom) * 100, 1) END AS value
-      FROM d
-    fallback_empty: true
-
-  - id: avg_click_rate
-    type: stat
-    label: Avg click rate (30d)
-    format: percent
-    query: |
-      WITH d AS (
-        SELECT
-          COALESCE(SUM(unique_clicks), 0)::numeric   AS clicks,
-          NULLIF(COALESCE(SUM(total_delivered), SUM(total_sent)), 0)::numeric AS denom
-        FROM getresponse_newsletters
-        WHERE sent_at >= now() - INTERVAL '30 days'
-      )
-      SELECT CASE WHEN denom IS NULL OR denom = 0 THEN NULL
-                  ELSE ROUND((clicks / denom) * 100, 1) END AS value
-      FROM d
-    fallback_empty: true
-
-  - id: bounce_rate
-    type: stat
-    label: Bounce rate (30d)
-    format: percent
-    query: |
-      WITH d AS (
-        SELECT
-          COALESCE(SUM(total_bounced), 0)::numeric AS bounces,
-          NULLIF(COALESCE(SUM(total_sent), 0), 0)::numeric AS denom
-        FROM getresponse_newsletters
-        WHERE sent_at >= now() - INTERVAL '30 days'
-      )
-      SELECT CASE WHEN denom IS NULL OR denom = 0 THEN NULL
-                  ELSE ROUND((bounces / denom) * 100, 1) END AS value
-      FROM d
-    fallback_empty: true
-
-
-# ── Trends + recent sends ────────────────────────────────────────────────────
+# v0.3.0: stat-tile strip removed. The 8 TrendCards in row 1-2 carry
+# the headline KPIs with sparklines + deltas now.
+panels: []
 
 widgets:
-  # Open Rate Trend — daily unique open rate, last 12 months.
+  # ── Row 1: VOLUME cards ────────────────────────────────────────────────
+  - type: custom
+    position: { row: 1, col: 0, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(snapshot_date, 'YYYY-MM-DD') AS day,
+               SUM(total_count)::int AS total
+        FROM getresponse_subscribers_history
+        GROUP BY snapshot_date
+        ORDER BY snapshot_date
+      period_key: day
+      value_key: total
+      label: Total subscribers
+      value_format: compact
+      compare_period_offset: 1
+      compare_period_label: vs prior snapshot
+      engine: postgres
+
+  - type: custom
+    position: { row: 1, col: 1, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               COUNT(*)::int AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Newsletters per month
+      value_format: number
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 1, col: 2, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               COALESCE(SUM(total_sent), 0)::int AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Emails sent per month
+      value_format: compact
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 1, col: 3, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('week', sent_at), 'YYYY-MM-DD') AS week,
+               COUNT(*)::int AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND sent_at >= now() - INTERVAL '12 weeks'
+        GROUP BY date_trunc('week', sent_at)
+        ORDER BY date_trunc('week', sent_at)
+      period_key: week
+      value_key: total
+      label: Sent this week
+      value_format: number
+      compare_period_offset: 1
+      compare_period_label: vs prior week
+      engine: postgres
+
+  # ── Row 2: ENGAGEMENT + LOSSES cards ───────────────────────────────────
+  - type: custom
+    position: { row: 2, col: 0, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(unique_opens)::numeric
+                  / NULLIF(SUM(COALESCE(total_delivered, total_sent)), 0)) * 100, 1
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND total_sent > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Avg open rate
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 2, col: 1, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(unique_clicks)::numeric
+                  / NULLIF(SUM(COALESCE(total_delivered, total_sent)), 0)) * 100, 1
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND total_sent > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Avg click rate
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 2, col: 2, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(unique_clicks)::numeric / NULLIF(SUM(unique_opens), 0)) * 100, 1
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND unique_opens > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Avg CTOR (clicks/opens)
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  - type: custom
+    position: { row: 2, col: 3, width: 1 }
+    config:
+      component: TrendCards
+      query: |
+        SELECT to_char(date_trunc('month', sent_at), 'YYYY-MM') AS month,
+               ROUND(
+                 (SUM(total_bounced)::numeric / NULLIF(SUM(total_sent), 0)) * 100, 2
+               ) AS total
+        FROM getresponse_newsletters
+        WHERE sent_at IS NOT NULL
+          AND total_sent > 0
+          AND sent_at >= now() - INTERVAL '24 months'
+        GROUP BY date_trunc('month', sent_at)
+        ORDER BY date_trunc('month', sent_at)
+      period_key: month
+      value_key: total
+      label: Bounce rate
+      value_format: percent
+      compare_period_offset: 1
+      compare_period_label: vs prior month
+      engine: postgres
+
+  # ── Row 3: NewslettersTable (top 25, sortable, with progress bars) ─────
+  - type: custom
+    position: { row: 3, col: 0, width: 4 }
+    config:
+      component: NewslettersTable
+      title: Recent newsletters (first 25)
+      page_size: 25
+      query: |
+        SELECT
+          to_char(n.sent_at, 'YYYY-MM-DD HH24:MI')                 AS sent_on,
+          n.subject                                                AS subject,
+          c.name                                                   AS campaign,
+          COALESCE(n.status, '')                                   AS status,
+          COALESCE(n.total_sent, 0)                                AS sent,
+          COALESCE(n.unique_opens, 0)                              AS opens,
+          CASE WHEN COALESCE(n.total_delivered, n.total_sent, 0) > 0
+               THEN ROUND((n.unique_opens::numeric
+                           / NULLIF(COALESCE(n.total_delivered, n.total_sent), 0)) * 100, 1)
+               ELSE NULL END                                       AS open_rate,
+          COALESCE(n.unique_clicks, 0)                             AS clicks,
+          CASE WHEN COALESCE(n.total_delivered, n.total_sent, 0) > 0
+               THEN ROUND((n.unique_clicks::numeric
+                           / NULLIF(COALESCE(n.total_delivered, n.total_sent), 0)) * 100, 1)
+               ELSE NULL END                                       AS click_rate,
+          CASE WHEN COALESCE(n.unique_opens, 0) > 0
+               THEN ROUND((n.unique_clicks::numeric
+                           / NULLIF(n.unique_opens, 0)) * 100, 1)
+               ELSE NULL END                                       AS ctor,
+          COALESCE(n.unsubscribes, 0)                              AS unsubs,
+          COALESCE(n.total_bounced, 0)                             AS bounced
+        FROM getresponse_newsletters n
+        LEFT JOIN getresponse_campaigns c ON c.campaign_id = n.campaign_id
+        ORDER BY n.sent_at DESC NULLS LAST, n.last_synced_at DESC
+        LIMIT 25
+      columns:
+        - { field: sent_on,    label: "Sent",        display: text }
+        - { field: subject,    label: "Subject",     display: text }
+        - { field: campaign,   label: "Campaign",    display: text }
+        - { field: sent,       label: "Sent #",      display: number, format: integer }
+        - { field: opens,      label: "Opens",       display: number, format: integer }
+        - { field: open_rate,  label: "Open rate",   display: progress_bar, max: 100, format: percent }
+        - { field: clicks,     label: "Clicks",      display: number, format: integer }
+        - { field: click_rate, label: "Click rate",  display: number, format: percent }
+        - { field: ctor,       label: "CTOR",        display: progress_bar, max: 50,  format: percent }
+        - { field: unsubs,     label: "Unsubs",      display: number, format: integer }
+        - { field: bounced,    label: "Bounced",     display: number, format: integer }
+      engine: postgres
+
+  # ── Row 4: Open rate trend + Click rate trend ──────────────────────────
   - type: line_chart
-    position: { row: 1, col: 0, width: 2 }
+    position: { row: 4, col: 0, width: 2 }
     config:
       title: Open rate trend
       custom_sql: |
@@ -102,9 +252,8 @@ widgets:
       labels: ["Open rate %"]
       fallback_empty: true
 
-  # Click Rate Trend.
   - type: line_chart
-    position: { row: 1, col: 2, width: 2 }
+    position: { row: 4, col: 2, width: 2 }
     config:
       title: Click rate trend
       custom_sql: |
@@ -123,9 +272,9 @@ widgets:
       labels: ["Click rate %"]
       fallback_empty: true
 
-  # Daily emails sent.
+  # ── Row 5: Emails sent (daily) + Subscriber growth ─────────────────────
   - type: bar_chart
-    position: { row: 2, col: 0, width: 2 }
+    position: { row: 5, col: 0, width: 2 }
     config:
       title: Emails sent (daily)
       custom_sql: |
@@ -140,9 +289,8 @@ widgets:
       labels: ["Emails sent"]
       fallback_empty: true
 
-  # Subscriber growth — total across all campaigns, daily snapshot.
   - type: line_chart
-    position: { row: 2, col: 2, width: 2 }
+    position: { row: 5, col: 2, width: 2 }
     config:
       title: Subscriber growth (all campaigns)
       custom_sql: |
@@ -156,9 +304,9 @@ widgets:
       labels: ["Total subscribers"]
       fallback_empty: true
 
-  # Unsubs & bounces overlaid.
+  # ── Row 6: Unsubs & bounces + Engagement breakdown ─────────────────────
   - type: line_chart
-    position: { row: 3, col: 0, width: 2 }
+    position: { row: 6, col: 0, width: 2 }
     config:
       title: Unsubscribes & bounces (daily)
       custom_sql: |
@@ -174,9 +322,8 @@ widgets:
       labels: ["Unsubscribes", "Bounces"]
       fallback_empty: true
 
-  # Engagement breakdown — bar chart substitute for the v0.2.0 donut.
   - type: bar_chart
-    position: { row: 3, col: 2, width: 2 }
+    position: { row: 6, col: 2, width: 2 }
     config:
       title: Engagement breakdown (last 30d)
       custom_sql: |
@@ -194,45 +341,4 @@ widgets:
       x: metric
       y: [count]
       labels: ["Count"]
-      fallback_empty: true
-
-  # Last 10 newsletters table.
-  - type: table
-    position: { row: 4, col: 0, width: 4 }
-    config:
-      title: Recent newsletters (last 10)
-      custom_sql: |
-        SELECT
-          to_char(n.sent_at, 'YYYY-MM-DD')                         AS sent_on,
-          n.subject                                                AS subject,
-          c.name                                                   AS campaign,
-          COALESCE(n.total_sent, 0)                                AS sent,
-          COALESCE(n.unique_opens, 0)                              AS opens,
-          CASE WHEN COALESCE(n.total_delivered, n.total_sent, 0) > 0
-               THEN ROUND((n.unique_opens::numeric
-                           / NULLIF(COALESCE(n.total_delivered, n.total_sent), 0)) * 100, 1)
-               ELSE NULL END                                       AS open_rate,
-          COALESCE(n.unique_clicks, 0)                             AS clicks,
-          CASE WHEN COALESCE(n.total_delivered, n.total_sent, 0) > 0
-               THEN ROUND((n.unique_clicks::numeric
-                           / NULLIF(COALESCE(n.total_delivered, n.total_sent), 0)) * 100, 1)
-               ELSE NULL END                                       AS click_rate,
-          COALESCE(n.unsubscribes, 0)                              AS unsubs,
-          COALESCE(n.total_bounced, 0)                             AS bounced
-        FROM getresponse_newsletters n
-        LEFT JOIN getresponse_campaigns c ON c.campaign_id = n.campaign_id
-        WHERE n.sent_at IS NOT NULL
-        ORDER BY n.sent_at DESC
-        LIMIT 10
-      columns:
-        - { field: sent_on,    label: "Date"        }
-        - { field: subject,    label: "Subject"     }
-        - { field: campaign,   label: "Campaign"    }
-        - { field: sent,       label: "Sent"        }
-        - { field: opens,      label: "Opens"       }
-        - { field: open_rate,  label: "Open rate %" }
-        - { field: clicks,     label: "Clicks"      }
-        - { field: click_rate, label: "Click rate %"}
-        - { field: unsubs,     label: "Unsubs"      }
-        - { field: bounced,    label: "Bounced"     }
       fallback_empty: true

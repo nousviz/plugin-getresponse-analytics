@@ -12,7 +12,7 @@
 
 name: getresponse-analytics
 display_name: GetResponse Analytics
-version: 0.2.0
+version: 0.3.0
 description: >
   Newsletter analytics from GetResponse — subscribers, sends, open rate,
   click rate, bounces, unsubscribes — synced twice daily into NousViz.
@@ -97,23 +97,20 @@ navigation:
   - label: Overview
     href: /plugin/getresponse-analytics/overview
     icon: LayoutDashboard
-  - label: Newsletters
-    href: /plugin/getresponse-analytics/newsletters
-    icon: Mail
   - label: Settings
     href: /plugin/getresponse-analytics/settings
     icon: Settings
 
 
 # Dashboards ──────────────────────────────────────────────────────────────────
+# v0.3.0 consolidated to a single Overview dashboard. The full
+# newsletter archive (without LIMIT 25) is held for v0.4.0 as a separate
+# "Archive" tab.
 
 dashboards:
   - name: overview
     label: Overview
     file: dashboards/overview.yaml
-  - name: newsletters
-    label: Newsletters
-    file: dashboards/newsletters.yaml
 
 
 # Sync ────────────────────────────────────────────────────────────────────────

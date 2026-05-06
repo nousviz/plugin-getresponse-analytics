@@ -90,11 +90,50 @@ Reference: see `docs/08-sop-and-discipline.md` in the parent `nousviz-plugin-aut
 
 ---
 
-### v0.3.0+ — Future polish (not yet ticketed)
+### v0.3.0 — Consolidate into one Overview dashboard
 
-Remaining avizo-jira-style design layer follow-ups:
+**Ticket.** v0.2.0 redesigned the Newsletters page (8 TrendCards + NewslettersTable) and the Overview dashboard kept its stock declarative panels. Operator wants ONE consolidated dashboard with everything on it instead of two separate tabs:
 
-- Apply the same TrendCards + NewslettersTable treatment to the Overview dashboard (currently still on stock declarative panels).
+- The Newsletters tab's redesigned headline (8 TrendCards + table) is the right "Overview" content.
+- The current Overview dashboard's content (stat strip + 6 charts + recent table) should append below it.
+- Show only the **first 25 newsletters** in the table — full archive is deferred.
+- Drop the separate Newsletters tab entirely.
+
+**Plan.**
+1. Drop `dashboards/newsletters.yaml`.
+2. Remove Newsletters from manifest `navigation:` + `dashboards:` lists.
+3. Rewrite `dashboards/overview.yaml`:
+   - `panels: []` — drop the 5 old stat tiles. The 8 TrendCards strip now carries the headline KPIs (and adds Total subscribers + sparklines + deltas).
+   - **Row 1-2 (8 TrendCards)**: Total subscribers · Newsletters per month · Emails sent per month · Sent this week · Avg open rate · Avg click rate · Avg CTOR · Bounce rate. Replaces v0.2.0's "Avg send size" card with a Total subscribers card pulled from `getresponse_subscribers_history` daily snapshots.
+   - **Row 3 (NewslettersTable, width 4)**: same widget shipped in v0.2.0; SQL gets `LIMIT 25` to cap to first 25 newsletters by sent date desc.
+   - **Rows 4-6 (6 charts, 2 per row)**: Open rate trend · Click rate trend · Emails sent (daily) · Subscriber growth · Unsubscribes & bounces · Engagement breakdown. All preserved verbatim from v0.1.0 Overview.
+   - Drop "Recent newsletters (last 10)" table — superseded by the NewslettersTable above.
+4. Bump version 0.2.0 → 0.3.0 in `plugin.yaml` + `api/routes.py`.
+
+**Test plan.**
+- [ ] `git ls-remote --tags origin` shows `v0.3.0`
+- [ ] `plugin.yaml` `version:` matches the tag
+- [ ] `scripts/smoke-test.sh` passes
+- [ ] `scripts/preflight.sh` passes (no widget rebuild needed — widgets unchanged from v0.2.0)
+- [ ] After Update on nousviz.online: sidebar shows only **Overview** + **Settings** under getresponse-analytics (no separate Newsletters entry).
+- [ ] Overview page renders, top to bottom:
+  1. 8 TrendCards in 2 rows of 4 (Total subscribers · Newsletters per month · Emails sent per month · Sent this week · Avg open rate · Avg click rate · Avg CTOR · Bounce rate)
+  2. NewslettersTable showing up to 25 newsletters, sortable, with progress bars on Open rate + CTOR columns
+  3. Open rate trend + Click rate trend (line charts, side by side)
+  4. Emails sent (daily) + Subscriber growth (bar / line, side by side)
+  5. Unsubscribes & bounces + Engagement breakdown (line / bar, side by side)
+- [ ] No "Recent newsletters (last 10)" table at the bottom (it's gone — table above covers it).
+- [ ] No old 5-tile stat strip at the very top.
+- [ ] `/api/plugins/getresponse-analytics/health-check` returns `"version": "0.3.0"`.
+- [ ] Hitting `/plugin/getresponse-analytics/newsletters` (the now-removed dashboard URL) does not 500 — should redirect or 404 cleanly.
+
+**CHANGELOG stub.** See `CHANGELOG.md` "[0.3.0]".
+
+---
+
+### v0.4.0+ — Future polish (not yet ticketed)
+
+- Bring back a separate **Archive** tab with the full sortable / paginated newsletter history (NewslettersTable without the LIMIT 25). Useful once there are hundreds of sends.
 - Port `_trend_chart.tsx` (recharts) for Open Rate Trend + Click Rate Trend — bars colored vs trailing-4-bucket average so trends pop.
 - Replace the Engagement Breakdown bar chart with a recharts `PieChart` (donut).
 - Port `_ticket_drawer.tsx` → `_newsletter_drawer.tsx`. Click a newsletter row anywhere → side-panel slides in with full per-newsletter detail (uses the existing `GET /newsletter/{message_id}` route).
