@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.3.2] — Fix down migration filename
+
+### Fixed
+
+- **Renamed `storage/migrations/down.sql` → `storage/migrations/001_getresponse_schema_down.sql`** to match NousViz core's load-bearing naming convention (`docs/02-plugin-contract.md:241-249`): every up file pairs with a same-prefix `_down.sql` file. A bare `down.sql` at the root is treated by core's runner as a forward migration that lex-sorts AFTER the up file, dropping its own tables on every install.
+- This plugin had been working — but only because operators hadn't yet done a fresh install or "Update with Remove data" since v0.3.1 shipped. The rename prevents a future install from triggering the bug.
+
+---
+
 ## [0.3.1] — Add `down.sql` migration (defensive)
 
 ### Added
