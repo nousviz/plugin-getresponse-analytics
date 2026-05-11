@@ -10,6 +10,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.3.3] — Fix Total subscribers always reading 0; backfill 90-day subscriber history
+
+### Fixed
+
+- **`Total subscribers` KPI no longer reads 0** for every campaign. The v0.1.0/v0.3.x sync called `GET /campaigns/{id}/contacts/count` to fetch each campaign's subscriber count — but that endpoint **doesn't exist in GetResponse v3 API**. The 404 was swallowed by a defensive `return 0` fallback, so every campaign appeared empty regardless of how many real subscribers it had. The Overview's Total Subscribers TrendCard summed 0 + 0 + ... = 0.
+
+### Changed
+
+- `campaign_subscriber_count()` now calls the canonical `GET /campaigns/{id}/statistics/list-size` endpoint, which actually exists and returns daily subscriber counts.
+- New `campaign_list_size_history(campaign_id, days=90)` helper returns a 90-day time series of `{date, totalSubscribers, addedSubscribers, removedSubscribers}` records.
+
+### Added
+
+- **Sync now backfills `getresponse_subscribers_history` with 90 days of real time-series data per campaign** instead of just snapshotting today's count. After the next sync runs, the Overview's "Subscriber growth" line chart and the "Total subscribers" TrendCard sparkline will both show actual historical data dating back ~90 days. Future syncs continue to fill in new days incrementally.
+
+### Operator notes
+
+- After upgrading to v0.3.3, click **Run sync** once to backfill the 90-day history. Without this, the existing `getresponse_subscribers_history` table only has snapshots from prior failed runs (all with `total_count=0`) — and the new sync will overwrite them with correct values.
+- If you've been on v0.1.0–v0.3.2 for a while, the `getresponse_campaigns.subscribers_count` column has been incorrectly storing 0 for the same reason. The first v0.3.3 sync overwrites those too.
+
+---
+
 ## [0.3.2] — Fix down migration filename
 
 ### Fixed
