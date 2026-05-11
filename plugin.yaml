@@ -12,7 +12,7 @@
 
 name: getresponse-analytics
 display_name: GetResponse Analytics
-version: 0.3.3
+version: 0.3.4
 description: >
   Newsletter analytics from GetResponse — subscribers, sends, open rate,
   click rate, bounces, unsubscribes — synced twice daily into NousViz.

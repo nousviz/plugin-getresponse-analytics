@@ -114,10 +114,11 @@ class GetResponseAnalyticsSync(BaseSyncScript):
                 history = []
 
             # Walk every day in the response, upsert into history table.
+            # Field is `createdOn` per GR OpenAPI spec — NOT `date`.
             # PK is (snapshot_date, campaign_id) so re-syncing the same day
             # overwrites rather than duplicating.
             for entry in history:
-                day = entry.get("date")
+                day = entry.get("createdOn") or entry.get("date")  # tolerate both
                 if not day:
                     continue
                 try:
@@ -136,7 +137,10 @@ class GetResponseAnalyticsSync(BaseSyncScript):
             current_count = 0
             if history:
                 today = datetime.now(timezone.utc).date().isoformat()
-                today_entry = next((h for h in history if h.get("date") == today), None)
+                today_entry = next(
+                    (h for h in history if (h.get("createdOn") or h.get("date")) == today),
+                    None,
+                )
                 latest_entry = history[-1] if not today_entry else today_entry
                 current_count = int(latest_entry.get("totalSubscribers") or 0)
 

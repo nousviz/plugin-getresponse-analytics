@@ -45,7 +45,7 @@ class GetResponseClient:
         self._session.headers.update({
             "X-Auth-Token": f"api-key {api_key}",
             "Accept": "application/json",
-            "User-Agent": "nousviz-plugin-getresponse-analytics/0.3.3",
+            "User-Agent": "nousviz-plugin-getresponse-analytics/0.3.4",
         })
 
     # ── Low-level ────────────────────────────────────────────────────────
@@ -116,43 +116,66 @@ class GetResponseClient:
         return list(self._paginate("/campaigns"))
 
     def campaign_subscriber_count(self, campaign_id: str) -> int:
-        """Active subscriber count for a campaign — today's `totalSubscribers`
-        from the list-size statistics endpoint.
+        """Active subscriber count for a campaign.
 
-        v0.3.3 fix: prior versions called `/campaigns/{id}/contacts/count`
-        which doesn't exist in GR's v3 API — every campaign came back as 0.
-        Now uses the canonical `/campaigns/{id}/statistics/list-size`
-        endpoint, asks for today only, returns the latest entry's count.
+        Uses `GET /v3/campaigns/statistics/list-size` with
+        `query[groupBy]=total` — returns one element with the cumulative
+        `totalSubscribers` for the campaign.
+
+        v0.3.4 fix (post-OpenAPI-spec read): the path is
+        `/campaigns/statistics/list-size` (collection endpoint;
+        campaignId in query) — NOT `/campaigns/{id}/statistics/list-size`
+        (which doesn't exist). v0.3.3 had the same wrong path bug as
+        v0.1.0–0.3.2's `/contacts/count`, just shifted by one
+        directory.
         """
-        series = self.campaign_list_size_history(campaign_id, days=1)
-        if not series:
+        data = self._get_json(
+            "/campaigns/statistics/list-size",
+            params={
+                "query[campaignId]": campaign_id,
+                "query[groupBy]":    "total",
+            },
+        )
+        rows = data if isinstance(data, list) else (data.get("data") if isinstance(data, dict) else [])
+        if not rows:
             return 0
-        return int(series[-1].get("totalSubscribers") or 0)
+        # `total` grouping returns one row; take the latest if multiple.
+        return int(rows[-1].get("totalSubscribers") or 0)
 
     def campaign_list_size_history(
         self, campaign_id: str, days: int = 90,
     ) -> list[dict[str, Any]]:
         """Daily subscriber-count series for a campaign over the last N days.
 
-        Endpoint: GET /v3/campaigns/{id}/statistics/list-size?fromDate=...&toDate=...
-        Returns a list of `{date, totalSubscribers, addedSubscribers,
-        removedSubscribers}` records, one per day. Drives the
-        Subscriber Growth chart + historical backfill of
-        getresponse_subscribers_history.
+        Endpoint: GET /v3/campaigns/statistics/list-size with
+        `query[campaignId]={id}&query[groupBy]=day&query[createdOn][from]=...
+        &query[createdOn][to]=...`.
+
+        Returns a list of records, each with:
+          - `totalSubscribers` (int)
+          - `addedSubscribers` (int)
+          - `removedSubscribers` (int)
+          - `createdOn` (str — `YYYY-MM-DD` when groupBy=day)
+
+        Field is `createdOn`, NOT `date` — v0.3.3 mistakenly looked
+        for `date`. The OpenAPI spec at
+        https://apireference.getresponse.com/open-api.json is the
+        source of truth.
         """
         import datetime as _dt
         today = _dt.date.today()
         from_date = today - _dt.timedelta(days=days)
         data = self._get_json(
-            f"/campaigns/{campaign_id}/statistics/list-size",
+            "/campaigns/statistics/list-size",
             params={
-                "fromDate": from_date.isoformat(),
-                "toDate":   today.isoformat(),
+                "query[campaignId]":          campaign_id,
+                "query[groupBy]":             "day",
+                "query[createdOn][from]":     from_date.isoformat(),
+                "query[createdOn][to]":       today.isoformat(),
             },
         )
         if isinstance(data, list):
             return data
-        # Some GR endpoints wrap the array in {data: [...]}. Tolerate both.
         if isinstance(data, dict) and isinstance(data.get("data"), list):
             return data["data"]
         return []

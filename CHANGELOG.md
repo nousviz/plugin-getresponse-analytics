@@ -10,6 +10,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.3.4] — Correct list-size endpoint shape per OpenAPI spec
+
+### Fixed
+
+- **`Total subscribers` finally reads non-zero.** v0.3.3 attempted to fix the issue but used the wrong endpoint path and the wrong response field, so the bug stayed broken in a new way. After reading the authoritative OpenAPI spec at https://apireference.getresponse.com/open-api.json:
+  - **Path** is `/v3/campaigns/statistics/list-size` (collection endpoint; campaignId in query) — NOT `/campaigns/{id}/statistics/list-size` (which doesn't exist; that's what v0.3.3 called).
+  - **Required query params**: `query[campaignId]={id}` + `query[groupBy]={total|day|month|hour}`. v0.3.3 used the wrong query-param names (`fromDate` / `toDate` plain, not the `query[createdOn][from/to]` bracket form).
+  - **Date field** in response rows is `createdOn` — NOT `date` (which v0.3.3 read).
+
+### Changed
+
+- `campaign_subscriber_count()` calls with `groupBy=total` (returns one row with the cumulative total).
+- `campaign_list_size_history()` calls with `groupBy=day` + `query[createdOn][from/to]` for a daily time series.
+- Sync reads `createdOn` (with `date` fallback for forward-compat).
+
+### Operator notes
+
+- After Update to v0.3.4, run sync once. First clean run will overwrite the bogus 0-rows from prior versions with real subscriber counts + a 90-day history per campaign.
+
+---
+
 ## [0.3.3] — Fix Total subscribers always reading 0; backfill 90-day subscriber history
 
 ### Fixed
