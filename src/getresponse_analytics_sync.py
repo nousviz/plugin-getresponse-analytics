@@ -95,33 +95,57 @@ class GetResponseAnalyticsSync(BaseSyncScript):
         log_event("info", f"Fetched {len(campaigns)} campaigns")
         heartbeat(progress={"phase": "campaigns_listed", "campaigns": len(campaigns)})
 
-        snapshot_date = datetime.now(timezone.utc).date()
+        # v0.3.3: backfill the full 90-day list-size history per campaign.
+        # Single endpoint call returns time-series + current count, so we
+        # populate getresponse_campaigns AND getresponse_subscribers_history
+        # in one shot per campaign.
         for c in campaigns:
             campaign_id = c.get("campaignId") or c.get("id")
             if not campaign_id:
                 continue
-            # Subscriber count is a separate endpoint per campaign.
             try:
-                subs = client.campaign_subscriber_count(campaign_id)
+                history = client.campaign_list_size_history(campaign_id, days=90)
             except GetResponseError as e:
                 log_event(
                     "warning",
-                    f"Could not fetch subscriber count for campaign {campaign_id}",
+                    f"Could not fetch list-size history for campaign {campaign_id}",
                     detail={"error": str(e)},
                 )
-                subs = 0
+                history = []
+
+            # Walk every day in the response, upsert into history table.
+            # PK is (snapshot_date, campaign_id) so re-syncing the same day
+            # overwrites rather than duplicating.
+            for entry in history:
+                day = entry.get("date")
+                if not day:
+                    continue
+                try:
+                    snapshot = datetime.fromisoformat(str(day)).date()
+                except ValueError:
+                    continue
+                total = int(entry.get("totalSubscribers") or 0)
+                self._upsert_subscriber_snapshot(
+                    snapshot_date=snapshot,
+                    campaign_id=campaign_id,
+                    total_count=total,
+                )
+
+            # Today's count is the "current" value on the campaign row.
+            # Fall back to the newest entry's total if today wasn't reported.
+            current_count = 0
+            if history:
+                today = datetime.now(timezone.utc).date().isoformat()
+                today_entry = next((h for h in history if h.get("date") == today), None)
+                latest_entry = history[-1] if not today_entry else today_entry
+                current_count = int(latest_entry.get("totalSubscribers") or 0)
 
             self._upsert_campaign(
                 campaign_id=campaign_id,
                 name=str(c.get("name") or "(unnamed)"),
-                subscribers_count=subs,
+                subscribers_count=current_count,
                 created_on=_parse_dt(c.get("createdOn")),
                 raw=c,
-            )
-            self._upsert_subscriber_snapshot(
-                snapshot_date=snapshot_date,
-                campaign_id=campaign_id,
-                total_count=subs,
             )
         heartbeat(progress={"phase": "campaigns_done", "count": len(campaigns)})
 
