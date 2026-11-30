@@ -66,7 +66,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- `storage/migrations/down.sql` — drops `getresponse_newsletters` (FK → campaigns) → `getresponse_subscribers_history` → `getresponse_campaigns` → `getresponse_sync_state`. Required by NousViz core's migration runner per Joe's 2026-05-08 fix; absence of this file caused install-time migration skips on `statsdrone-analytics` and `beehiiv-analytics`. Adding here defensively so this plugin can't hit the same trap on a future Update.
+- `storage/migrations/down.sql` — drops `getresponse_newsletters` (FK → campaigns) → `getresponse_subscribers_history` → `getresponse_campaigns` → `getresponse_sync_state`. Required by NousViz core's migration runner per the previous developer's 2026-05-08 fix; absence of this file caused install-time migration skips on `statsdrone-analytics` and `beehiiv-analytics`. Adding here defensively so this plugin can't hit the same trap on a future Update.
 
 ---
 
