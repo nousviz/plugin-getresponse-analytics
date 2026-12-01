@@ -1,87 +1,88 @@
-# getresponse-analytics
+# GetResponse Analytics — NousViz plugin
 
-A NousViz plugin scaffold. After running `scripts/new-plugin.sh` from the parent guide repo, this README is renamed for your plugin and you start editing.
+Newsletter analytics from [GetResponse](https://www.getresponse.com) inside
+[NousViz](https://nousviz.com): subscriber counts and 90-day growth history
+per list, plus per-newsletter sends, opens, clicks, bounces, unsubscribes
+and complaints — synced twice daily into your own Postgres.
 
-This file is what operators read when they look at your plugin's GitHub page or marketplace listing. Replace this paragraph with what your plugin actually does.
-
----
+Plugin page: https://nousviz.com/plugins/getresponse-analytics/
 
 ## What this plugin does
 
-(Describe the use case in 2-3 paragraphs. Who is this for, what does it pull in, what does it surface.)
+If you run newsletters through GetResponse, your campaign stats live in
+GetResponse's own UI, cut off from the rest of your data. This plugin pulls
+them into NousViz so newsletter performance sits next to your traffic,
+revenue and other sources — queryable with SQL, usable in dashboards,
+available to AI agents through the same governed layer.
 
----
+Each sync does a full refresh:
+
+- **Campaigns** (GetResponse's term for subscriber lists) with their current
+  subscriber count.
+- **Subscriber history** — a daily snapshot per campaign, backfilled 90 days
+  from GetResponse's list-size statistics, so growth trends work from the
+  first sync.
+- **Newsletters** (sent broadcasts) with per-send statistics: delivered,
+  unique/total opens, unique/total clicks, bounces, unsubscribes, complaints.
+
+The Overview tab renders KPI trend cards and a recent-newsletters table from
+these tables; open rate, click rate and bounce rate are computed per send.
 
 ## Setup
 
-1. **Install** via NousViz's "Add private plugin" flow with the SSH URL of this repo.
-2. **Configure connection** on the Settings tab. Paste API key + base URL (default works for production).
-3. **Test connection** — click the action button. You should see a success toast.
-4. **Run sync** — click the action button. Wait ~30 seconds for the first sync to complete.
-5. **Trust frontend** — if a banner appears, click "Trust this plugin" then hard-refresh.
+1. **Install** in NousViz via "Install from Git" with this repository's URL.
+2. **Configure** on the plugin's Settings tab: paste your GetResponse API key
+   (create one under GetResponse → Integrations → API). The key is stored
+   encrypted and never echoed to logs.
+3. **Test connection** — the toast should confirm which account it
+   authenticated as.
+4. **Run sync** — the first run pulls everything; a couple of minutes if you
+   have hundreds of newsletters.
+5. **Trust the plugin** when prompted (it ships two small React widgets),
+   then hard-refresh.
 
-The setup checklist on the plugin page guides you through these steps.
-
----
-
-## Modules / Tabs
-
-- **Overview** — KPI tiles, items-by-category chart, recent items table.
-
-(Add more sections as you add tabs.)
-
----
+Subsequent syncs run automatically twice a day (03:00 and 15:00 UTC).
 
 ## Data
 
-- Imports into `getr_items` (rename to fit your domain) on a 6-hourly cron.
-- Sync is idempotent — running it twice produces the same state.
-- Schema in `storage/migrations/`.
+Four Postgres tables, prefixed `getresponse_`:
 
----
+| Table | Contents |
+|---|---|
+| `getresponse_campaigns` | One row per subscriber list, with current count |
+| `getresponse_subscribers_history` | Daily count snapshot per campaign (PK: date + campaign) |
+| `getresponse_newsletters` | One row per sent broadcast, with full statistics |
+| `getresponse_sync_state` | Sync checkpoint metadata |
+
+Syncs are idempotent — re-running the same day overwrites rather than
+duplicates. Schema lives in `storage/migrations/`.
 
 ## Operator runbook
 
-When something goes wrong:
-
 | Symptom | Where to look |
 |---|---|
-| Setup checklist stuck at N/4 | Each item maps to a predicate — see `plugin.yaml`'s `setup_checklist` block. Cross-reference `docs/appendix-gotchas.md G-6` in the parent guide. |
+| Setup checklist stuck | Each item maps to a predicate in `plugin.yaml`'s `setup_checklist` block |
 | Sync fails | `/system/logs?source=sync&plugin_id=getresponse-analytics` |
-| Action button shows error toast | Read the toast text — it includes the exception class. Full traceback at `/system/logs?source=plugin_route` |
-| Custom widget shows placeholder card | Trust the plugin or hard-refresh. If still broken, browser console has the error |
-
----
+| Subscriber counts look stale | A failed list-size fetch keeps the last known count rather than zeroing it (v0.3.5+); check sync logs for the warning |
+| Action button error toast | Toast includes the exception class; full traceback at `/system/logs?source=plugin_route` |
+| Widget shows placeholder card | Trust the plugin, hard-refresh; otherwise the browser console has the error |
 
 ## Development
 
 ```bash
-# One-time setup (only if you ship a custom widget)
-cd widget && npm install
-
-# Make changes, then rebuild widget
-cd widget && ./build.sh
-
-# Quick "did the code work?" check (no NousViz core checkout needed)
-/path/to/nousviz-plugin-authoring/scripts/smoke-test.sh
-
-# Pre-tag release-readiness (security audit + bundle hygiene)
-/path/to/nousviz-plugin-authoring/scripts/preflight.sh
-
-# Commit + tag + push
-git add -A && git commit -m "feat: ..."
-git tag -a v0.1.1 -m "v0.1.1 — ..."
-git push origin main && git push origin v0.1.1
+# Only needed if you change the React widgets
+cd widget && npm install && ./build.sh
 ```
 
-The version in `plugin.yaml` and the git tag must match.
+The version in `plugin.yaml` is the single source of truth — the client
+User-Agent and the health-check response read it at runtime. Release = bump
+`plugin.yaml`, add a `CHANGELOG.md` entry, tag `vX.Y.Z` (tag and manifest
+must match), push both.
 
-You don't need a local NousViz core checkout to develop this plugin — the install-time validator on your NousViz instance catches manifest and import errors. See `docs/01-getting-started.md` "Two paths to choose between" in the parent guide for the rare cases where a checkout helps.
+Operators update by clicking **Update** on the plugin's Settings page;
+NousViz pulls the latest `v*` tag and runs migrations. If
+`frontend.components` changed, the operator must re-trust the plugin.
 
----
+## License
 
-## Updating
-
-Operators update by clicking **Update** on the plugin's Settings page. NousViz pulls the latest `v*` tag and runs migrations. If `frontend.components` changed, the operator must re-trust the plugin.
-
-Update notes go in `CHANGELOG.md` per release. The first line under each version's heading is what operators see.
+[MIT](LICENSE) © StatsDrone

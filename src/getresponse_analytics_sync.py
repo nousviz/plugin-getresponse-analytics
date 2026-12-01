@@ -103,6 +103,7 @@ class GetResponseAnalyticsSync(BaseSyncScript):
             campaign_id = c.get("campaignId") or c.get("id")
             if not campaign_id:
                 continue
+            history_failed = False
             try:
                 history = client.campaign_list_size_history(campaign_id, days=90)
             except GetResponseError as e:
@@ -112,6 +113,7 @@ class GetResponseAnalyticsSync(BaseSyncScript):
                     detail={"error": str(e)},
                 )
                 history = []
+                history_failed = True
 
             # Walk every day in the response, upsert into history table.
             # Field is `createdOn` per GR OpenAPI spec — NOT `date`.
@@ -134,7 +136,11 @@ class GetResponseAnalyticsSync(BaseSyncScript):
 
             # Today's count is the "current" value on the campaign row.
             # Fall back to the newest entry's total if today wasn't reported.
-            current_count = 0
+            # v0.3.5: when the history fetch FAILED, pass None so the upsert
+            # keeps the last known count instead of overwriting it with 0.
+            # An empty-but-successful response still writes 0 — that is the
+            # API honestly reporting no subscriber data for this campaign.
+            current_count: int | None = None if history_failed else 0
             if history:
                 today = datetime.now(timezone.utc).date().isoformat()
                 today_entry = next(
@@ -236,25 +242,28 @@ class GetResponseAnalyticsSync(BaseSyncScript):
         *,
         campaign_id: str,
         name: str,
-        subscribers_count: int,
+        subscribers_count: int | None,
         created_on: datetime | None,
         raw: dict[str, Any],
     ) -> None:
+        """subscribers_count=None means "count unavailable this run" —
+        the existing value is kept (column is NOT NULL, new rows get 0)."""
         with get_pg_conn() as conn:
             cur = conn.cursor()
             cur.execute(
                 """
                 INSERT INTO getresponse_campaigns
                     (campaign_id, name, subscribers_count, created_on, raw_data, last_synced_at)
-                VALUES (%s, %s, %s, %s, %s::jsonb, now())
+                VALUES (%s, %s, COALESCE(%s, 0), %s, %s::jsonb, now())
                 ON CONFLICT (campaign_id) DO UPDATE SET
                     name              = EXCLUDED.name,
-                    subscribers_count = EXCLUDED.subscribers_count,
+                    subscribers_count = COALESCE(%s, getresponse_campaigns.subscribers_count),
                     created_on        = EXCLUDED.created_on,
                     raw_data          = EXCLUDED.raw_data,
                     last_synced_at    = now()
                 """,
-                (campaign_id, name, subscribers_count, created_on, json.dumps(raw)),
+                (campaign_id, name, subscribers_count, created_on, json.dumps(raw),
+                 subscribers_count),
             )
             conn.commit()
 

@@ -10,6 +10,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.3.5] — Stop failed syncs zeroing subscriber counts; public-repo hygiene
+
+### Fixed
+
+- **A failed list-size fetch no longer overwrites real subscriber counts with 0.** When `GET /campaigns/statistics/list-size` errored for a campaign, the sync still upserted the campaign row with `subscribers_count = 0`, wiping the last good value until the next clean run. The upsert now keeps the existing count when the fetch fails (an empty-but-successful response still honestly writes 0).
+- `on_credentials_saved` hook now actually probes GetResponse with the saved key instead of being a scaffold stub — the save toast tells you immediately whether the key works (with a specific message on 401).
+- Unauthenticated `/health-check` no longer leaks raw exception text; details go to system logs.
+- Removed "Newsletters tab" from the setup copy — the newsletter table lives on the Overview tab since the v0.3.0 consolidation.
+
+### Changed
+
+- Version is read from `plugin.yaml` at runtime (client User-Agent, health-check response) instead of being hardcoded in two places.
+- 429 rate-limit handling retries up to 3 times honoring `Retry-After`, with 5s/10s/15s backoff when the header is absent, instead of a single blind retry.
+- `repository` in the manifest points at the public HTTPS URL (`https://github.com/nousviz/plugin-getresponse-analytics`).
+- Real `README.md` (the scaffold placeholder shipped in every release until now) and an MIT `LICENSE` file matching the manifest's declared license.
+
+### Operator notes
+
+- Update, then run sync once. No schema changes.
+
+---
+
 ## [0.3.4] — Correct list-size endpoint shape per OpenAPI spec
 
 ### Fixed

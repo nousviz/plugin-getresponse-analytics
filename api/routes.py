@@ -87,7 +87,10 @@ def _record_action_run(
 @router.get(f"{BASE}/health-check")
 def health_check() -> dict[str, Any]:
     """Liveness + version + row counts. No auth — diagnostic only, no
-    sensitive data exposed."""
+    sensitive data exposed (and no raw exception text: this route is
+    unauthenticated, so details go to logs only)."""
+    from getresponse_analytics_client import PLUGIN_VERSION
+
     try:
         with get_pg_conn() as conn:
             cur = conn.cursor()
@@ -97,14 +100,15 @@ def health_check() -> dict[str, Any]:
             (newsletters_n,) = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.3.4",
+            "version": PLUGIN_VERSION,
             "ok": True,
             "campaigns_count": campaigns_n,
             "newsletters_count": newsletters_n,
             "as_of": _now_iso(),
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Health check failed: {e}")
+        log_event("error", "GetResponse health-check failed", detail={"error": str(e)[:500]})
+        raise HTTPException(status_code=500, detail="Health check failed — see system logs.")
 
 
 # ── Action: Test connection ─────────────────────────────────────────────────

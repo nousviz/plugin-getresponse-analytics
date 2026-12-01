@@ -12,7 +12,7 @@
 
 name: getresponse-analytics
 display_name: GetResponse Analytics
-version: 0.3.4
+version: 0.3.5
 description: >
   Newsletter analytics from GetResponse — subscribers, sends, open rate,
   click rate, bounces, unsubscribes — synced twice daily into NousViz.
@@ -27,7 +27,7 @@ publisher:
   slug: statsdrone
   name: StatsDrone
 
-repository: git@github.com:nousviz/plugin-getresponse-analytics.git
+repository: https://github.com/nousviz/plugin-getresponse-analytics
 
 
 long_description: |
@@ -40,14 +40,14 @@ long_description: |
 
   ## Setup
 
-  1. Install via "Install from Git" with the SSH URL above.
+  1. Install via "Install from Git" with the repository URL above.
   2. Settings tab → paste your GetResponse API key (get one at
      [GetResponse → Integrations → API](https://app.getresponse.com/api)).
   3. Click **Test connection** — toast should confirm `Connection OK`.
   4. Click **Run sync** — first sync pulls all campaigns + newsletters.
      Takes a couple of minutes if you have hundreds of newsletters.
-  5. After the first sync, the Overview tab populates with KPIs and
-     trend charts. The Newsletters tab lists every send ever.
+  5. After the first sync, the Overview tab populates with KPI trend
+     cards and the recent-newsletters table.
 
   Subsequent syncs run twice a day automatically (3 AM + 3 PM UTC).
 

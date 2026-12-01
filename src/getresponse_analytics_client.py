@@ -12,7 +12,9 @@ Reference: https://apireference.getresponse.com
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Iterator
+import re
 import time
 
 import requests
@@ -21,6 +23,21 @@ import requests
 BASE_URL = "https://api.getresponse.com/v3"
 DEFAULT_TIMEOUT = 30
 DEFAULT_PER_PAGE = 100
+MAX_RATE_LIMIT_RETRIES = 3
+
+
+def _read_plugin_version() -> str:
+    """Single source of truth for the version is plugin.yaml; regex keeps
+    this file free of a YAML-parser dependency."""
+    try:
+        manifest = (Path(__file__).resolve().parents[1] / "plugin.yaml").read_text()
+        m = re.search(r"^version:\s*([0-9][0-9a-zA-Z.\-]*)\s*$", manifest, re.MULTILINE)
+        return m.group(1) if m else "0.0.0"
+    except OSError:
+        return "0.0.0"
+
+
+PLUGIN_VERSION = _read_plugin_version()
 
 
 class GetResponseError(RuntimeError):
@@ -45,27 +62,40 @@ class GetResponseClient:
         self._session.headers.update({
             "X-Auth-Token": f"api-key {api_key}",
             "Accept": "application/json",
-            "User-Agent": "nousviz-plugin-getresponse-analytics/0.3.4",
+            "User-Agent": f"nousviz-plugin-getresponse-analytics/{PLUGIN_VERSION}",
         })
 
     # ── Low-level ────────────────────────────────────────────────────────
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> requests.Response:
         url = f"{self._base_url}{path}"
-        try:
-            r = self._session.get(url, params=params, timeout=self._timeout)
-        except requests.RequestException as e:
-            raise GetResponseError(f"Network error calling {path}: {e}") from e
 
-        # Rate-limit aware retry — GetResponse returns 429 with a
-        # Retry-After header on throttle.
-        if r.status_code == 429:
-            wait_s = int(r.headers.get("Retry-After", "5"))
-            time.sleep(min(wait_s, 60))
+        # Rate-limit aware retries — GetResponse returns 429 with a
+        # Retry-After header on throttle. Honor it, with backoff growth
+        # for servers that keep saying 429 without a usable header.
+        attempt = 0
+        while True:
             try:
                 r = self._session.get(url, params=params, timeout=self._timeout)
             except requests.RequestException as e:
-                raise GetResponseError(f"Network error after retry on {path}: {e}") from e
+                raise GetResponseError(f"Network error calling {path}: {e}") from e
+
+            if r.status_code != 429:
+                break
+            attempt += 1
+            if attempt > MAX_RATE_LIMIT_RETRIES:
+                raise GetResponseError(
+                    f"Rate limited on {path} after {MAX_RATE_LIMIT_RETRIES} retries",
+                    status_code=429,
+                    body=r.text[:500],
+                )
+            try:
+                wait_s = int(r.headers.get("Retry-After", "0"))
+            except ValueError:
+                wait_s = 0
+            if wait_s <= 0:
+                wait_s = 5 * attempt  # 5s, 10s, 15s
+            time.sleep(min(wait_s, 60))
 
         if r.status_code >= 400:
             raise GetResponseError(

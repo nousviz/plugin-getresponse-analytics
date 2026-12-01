@@ -40,24 +40,41 @@ def on_credentials_saved(ctx: HookContext) -> HookResult:
     helpful message and the operator can retry.
     """
     try:
-        # Replace this body with a real probe of your external API.
-        # The credential broker is available here — read via:
-        #
-        #   from nousviz_sdk import get_credential, get_connection_field
-        #   api_key = get_credential("getresponse-analytics", "api_key")
-        #   base_url = get_connection_field("getresponse-analytics", "base_url")
-        #
-        # Then make an HTTP request, raise on auth failure, etc.
-        pass
+        from nousviz_sdk import get_credential
+
+        from getresponse_analytics_client import GetResponseClient, GetResponseError
+
+        api_key = get_credential("getresponse-analytics", "api_key") or ""
+        if not api_key:
+            return HookResult(
+                ok=False,
+                message="No API key found after save — paste it on the Settings tab and save again.",
+            )
+        try:
+            account = GetResponseClient(api_key=api_key).probe()
+        except GetResponseError as e:
+            if e.status_code == 401:
+                return HookResult(
+                    ok=False,
+                    message="Credentials saved, but GetResponse rejected the API key (401). "
+                            "Double-check it under GetResponse → Integrations → API.",
+                )
+            return HookResult(
+                ok=False,
+                message="Credentials saved, but the connection probe failed. "
+                        "Click 'Test connection' for details.",
+            )
     except Exception as e:
         return HookResult(
             ok=False,
-            message=f"Credentials saved but probe failed: {e.__class__.__name__}: {e}",
+            message=f"Credentials saved but probe failed: {e.__class__.__name__}",
         )
 
+    who = account.get("email") or account.get("login") or "your account"
     return HookResult(
         ok=True,
-        message="Credentials saved. Click 'Run sync' on the Settings tab to populate data.",
+        message=f"Credentials verified — connected to {who}. "
+                "Click 'Run sync' on the Settings tab to populate data.",
     )
 
 
