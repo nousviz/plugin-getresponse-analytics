@@ -7,6 +7,8 @@ and complaints — synced twice daily into your own Postgres.
 
 Plugin page: https://nousviz.com/plugins/getresponse-analytics/
 
+![GetResponse Analytics Overview tab in NousViz — KPI trend cards and recent-newsletters table](docs/overview-screenshot.jpg)
+
 ## What this plugin does
 
 If you run newsletters through GetResponse, your campaign stats live in
