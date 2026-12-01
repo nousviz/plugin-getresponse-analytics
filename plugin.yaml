@@ -27,7 +27,7 @@ publisher:
   slug: statsdrone
   name: StatsDrone
 
-repository: git@github.com:statsdroneadmin/getresponse-analytics.git
+repository: git@github.com:nousviz/plugin-getresponse-analytics.git
 
 
 long_description: |
